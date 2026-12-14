@@ -201,8 +201,8 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
             this.symbolBroker = symbolBroker;
             this.templateLinkResolver = templateLinkResolver;
             TriggerRunner = CreateAreaContainer();
-            LoadScriptFromFileCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(SelectScriptFile);
-            RefreshScriptPreviewCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(RefreshScriptPreview);
+            LoadScriptFromFileCommand = new CommunityToolkit.Mvvm.Input.AsyncRelayCommand(SelectScriptFileAsync);
+            RefreshScriptPreviewCommand = new CommunityToolkit.Mvvm.Input.AsyncRelayCommand(RefreshScriptPreviewAsync);
         }
 
         private PythonScriptingTrigger(PythonScriptingTrigger copyMe) : this(
@@ -254,7 +254,9 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
             ScriptSource = copyMe.ScriptSource;
             ScriptFilePath = copyMe.ScriptFilePath;
             ScriptPreviewExpanded = copyMe.ScriptPreviewExpanded;
-            TriggerRunner = (SequentialContainer)copyMe.TriggerRunner.Clone();
+            TriggerRunner = copyMe.TriggerRunner != null
+                ? (SequentialContainer)copyMe.TriggerRunner.Clone()
+                : CreateAreaContainer();
         }
 
         public override bool AllowMultiplePerSet => true;
@@ -264,7 +266,7 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         public IList<string> Issues {
             get => issues;
             set {
-                issues = value.ToList();
+                issues = value?.ToList() ?? new List<string>();
                 RaisePropertyChanged();
             }
         }
@@ -283,6 +285,10 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
             # Set result truthy to run the triggered instructions.
             result = False
             """;
+
+        partial void OnScriptChanged(string value) {
+            Validate();
+        }
 
         [ObservableProperty]
         [property: JsonProperty]
@@ -369,6 +375,7 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         }
 
         public override async Task Execute(ISequenceContainer context, IProgress<ApplicationStatus> progress, CancellationToken token) {
+            EnsureAreaContainer();
             ISequenceContainer originalParent = TriggerRunner.Parent;
             ISequenceContainer runtimeParent = ItemUtility.CreateTriggerRunnerContext(context ?? Parent);
 
@@ -428,10 +435,10 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         }
 
         public override string ToString() {
-            return $"Category: {Category}, Item: {nameof(PythonScriptingTrigger)}, Timing: {Timing}, Script: {Script}";
+            return $"Category: {Category}, Item: {nameof(PythonScriptingTrigger)}, Timing: {Timing}, {PythonScriptSourceHelper.FormatScriptSummary(ScriptSource, Script, ScriptFilePath)}";
         }
 
-        private void SelectScriptFile() {
+        private async Task SelectScriptFileAsync() {
             var dialog = new OpenFileDialog {
                 Title = ScriptSource == PythonScriptSource.File ? "Select external Python trigger script" : "Import Python trigger script",
                 FileName = "",
@@ -451,23 +458,39 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                     return;
                 }
 
-                RefreshScriptPreview();
+                await RefreshScriptPreviewAsync();
                 return;
             }
 
             try {
-                Script = PythonScriptSourceHelper.ImportScriptFile(dialog.FileName);
+                string fileName = dialog.FileName;
+                Script = await Task.Run(() => PythonScriptSourceHelper.ImportScriptFile(fileName));
             } catch (Exception ex) {
                 Logger.Error("Failed to load Python trigger script file", ex);
                 Notification.ShowError($"Failed to load Python trigger script file: {ex.Message}");
             }
         }
 
-        private void RefreshScriptPreview() {
+        private async Task RefreshScriptPreviewAsync() {
+            string pathToRead = ScriptFilePath;
+            ScriptPreviewStatus = "Loading preview...";
+
             try {
-                ScriptPreview = PythonScriptSourceHelper.ReadScriptFile(ScriptFilePath);
-                ScriptPreviewStatus = $"Preview loaded from {PythonScriptSourceHelper.ResolveAbsoluteFilePath(ScriptFilePath)} at {DateTime.Now:G}.";
+                var result = await Task.Run(() => (
+                    Content: PythonScriptSourceHelper.ReadScriptFile(pathToRead),
+                    ResolvedPath: PythonScriptSourceHelper.ResolveAbsoluteFilePath(pathToRead)));
+
+                if (!string.Equals(ScriptFilePath, pathToRead, StringComparison.Ordinal)) {
+                    return;
+                }
+
+                ScriptPreview = result.Content;
+                ScriptPreviewStatus = $"Preview loaded from {result.ResolvedPath} at {DateTime.Now:G}.";
             } catch (Exception ex) {
+                if (!string.Equals(ScriptFilePath, pathToRead, StringComparison.Ordinal)) {
+                    return;
+                }
+
                 ScriptPreview = string.Empty;
                 ScriptPreviewStatus = $"Preview failed: {ex.Message}";
                 Logger.Error("Failed to refresh Python trigger script preview", ex);
@@ -477,7 +500,10 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
 
         private bool EvaluateTriggerScript(string phase, ISequenceItem previousItem, ISequenceItem nextItem) {
             var scriptToExecute = PythonScriptSourceHelper.GetScriptExecutionSource(ScriptSource, Script, ScriptFilePath);
-            using var executionLineReporter = new PythonScriptExecutionLineReporter(lineNumber => CurrentExecutionLine = lineNumber);
+            bool traceExecution = PythonScriptSourceHelper.ShouldTraceExecutionLines(ScriptSource, ScriptExpanded, ScriptPreviewExpanded);
+            using var executionLineReporter = traceExecution
+                ? new PythonScriptExecutionLineReporter(lineNumber => CurrentExecutionLine = lineNumber)
+                : null;
 
             var result = PythonRuntimeManager.Execute(() => {
                 using var scope = Py.CreateScope();
@@ -551,7 +577,8 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                 PythonScriptScopeHelper.RegisterSymbolSnapshot(scope, this.symbolBroker);
                 PythonScriptScopeHelper.RegisterSequenceVariableSnapshot(scope, Parent);
 
-                PythonScriptExecutor.Execute(scope, scriptToExecute, executionLineReporter.Report);
+                Action<int> reportLine = executionLineReporter != null ? executionLineReporter.Report : null;
+                PythonScriptExecutor.Execute(scope, scriptToExecute, reportLine);
 
                 if (!scope.Contains("result")) {
                     throw new SequenceEntityFailedException("Python trigger script must assign a result value.");

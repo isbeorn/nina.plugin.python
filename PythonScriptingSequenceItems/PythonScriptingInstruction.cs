@@ -34,6 +34,7 @@ using System.Collections.Generic;
 using System.ComponentModel.Composition;
 using System.IO;
 using System.Linq;
+using System.Runtime.Serialization;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -176,8 +177,8 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
             this.messageBroker = messageBroker;
             this.symbolBroker = symbolBroker;
             this.templateLinkResolver = templateLinkResolver;
-            LoadScriptFromFileCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(SelectScriptFile);
-            RefreshScriptPreviewCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(RefreshScriptPreview);
+            LoadScriptFromFileCommand = new CommunityToolkit.Mvvm.Input.AsyncRelayCommand(SelectScriptFileAsync);
+            RefreshScriptPreviewCommand = new CommunityToolkit.Mvvm.Input.AsyncRelayCommand(RefreshScriptPreviewAsync);
         }
 
         public PythonScriptingInstruction(PythonScriptingInstruction copyMe) : this(
@@ -277,6 +278,7 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                 ClearScriptPreview();
                 RaisePropertyChanged();
                 RaisePropertyChanged(nameof(SelectScriptFileToolTip));
+                RaisePropertyChanged(nameof(MiniDisplayText));
                 Validate();
             }
         }
@@ -292,6 +294,7 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                 scriptFilePath = value ?? string.Empty;
                 ClearScriptPreview();
                 RaisePropertyChanged();
+                RaisePropertyChanged(nameof(MiniDisplayText));
                 Validate();
             }
         }
@@ -300,10 +303,12 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
 
         public string SelectScriptFileToolTip => PythonScriptSourceHelper.SelectScriptFileToolTip(ScriptSource);
 
+        public string MiniDisplayText => PythonScriptSourceHelper.GetMiniDisplayText(ScriptSource, ScriptFilePath);
+
         public IList<string> Issues {
             get => issues;
             set {
-                issues = value.ToList();
+                issues = value?.ToList() ?? new List<string>();
                 RaisePropertyChanged();
             }
         }
@@ -312,7 +317,16 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
 
         public ICommand RefreshScriptPreviewCommand { get; }
 
-        private void SelectScriptFile() {
+        [OnDeserialized]
+        public void OnDeserialized(StreamingContext context) {
+            Validate();
+        }
+
+        public override void AfterParentChanged() {
+            Validate();
+        }
+
+        private async Task SelectScriptFileAsync() {
             var dialog = new OpenFileDialog {
                 Title = ScriptSource == PythonScriptSource.File ? "Select external Python script" : "Import Python script",
                 FileName = "",
@@ -332,23 +346,39 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                     return;
                 }
 
-                RefreshScriptPreview();
+                await RefreshScriptPreviewAsync();
                 return;
             }
 
             try {
-                Script = PythonScriptSourceHelper.ImportScriptFile(dialog.FileName);
+                string fileName = dialog.FileName;
+                Script = await Task.Run(() => PythonScriptSourceHelper.ImportScriptFile(fileName));
             } catch (Exception ex) {
                 Logger.Error("Failed to load Python script file", ex);
                 Notification.ShowError($"Failed to load Python script file: {ex.Message}");
             }
         }
 
-        private void RefreshScriptPreview() {
+        private async Task RefreshScriptPreviewAsync() {
+            string pathToRead = ScriptFilePath;
+            ScriptPreviewStatus = "Loading preview...";
+
             try {
-                ScriptPreview = PythonScriptSourceHelper.ReadScriptFile(ScriptFilePath);
-                ScriptPreviewStatus = $"Preview loaded from {PythonScriptSourceHelper.ResolveAbsoluteFilePath(ScriptFilePath)} at {DateTime.Now:G}.";
+                var result = await Task.Run(() => (
+                    Content: PythonScriptSourceHelper.ReadScriptFile(pathToRead),
+                    ResolvedPath: PythonScriptSourceHelper.ResolveAbsoluteFilePath(pathToRead)));
+
+                if (!string.Equals(ScriptFilePath, pathToRead, StringComparison.Ordinal)) {
+                    return;
+                }
+
+                ScriptPreview = result.Content;
+                ScriptPreviewStatus = $"Preview loaded from {result.ResolvedPath} at {DateTime.Now:G}.";
             } catch (Exception ex) {
+                if (!string.Equals(ScriptFilePath, pathToRead, StringComparison.Ordinal)) {
+                    return;
+                }
+
                 ScriptPreview = string.Empty;
                 ScriptPreviewStatus = $"Preview failed: {ex.Message}";
                 Logger.Error("Failed to refresh Python script preview", ex);
@@ -365,7 +395,10 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         /// <returns></returns>
         public override Task Execute(IProgress<ApplicationStatus> progress, CancellationToken token) {
             var scriptToExecute = PythonScriptSourceHelper.GetScriptExecutionSource(ScriptSource, Script, ScriptFilePath);
-            using var executionLineReporter = new PythonScriptExecutionLineReporter(lineNumber => CurrentExecutionLine = lineNumber);
+            bool traceExecution = PythonScriptSourceHelper.ShouldTraceExecutionLines(ScriptSource, ScriptExpanded, ScriptPreviewExpanded);
+            using var executionLineReporter = traceExecution
+                ? new PythonScriptExecutionLineReporter(lineNumber => CurrentExecutionLine = lineNumber)
+                : null;
 
             PythonRuntimeManager.Execute(() => {
                 using var scope = Py.CreateScope();
@@ -436,7 +469,8 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                 PythonScriptScopeHelper.RegisterSymbolSnapshot(scope, this.symbolBroker);
                 PythonScriptScopeHelper.RegisterSequenceVariableSnapshot(scope, Parent);
 
-                PythonScriptExecutor.Execute(scope, scriptToExecute, executionLineReporter.Report);
+                Action<int> reportLine = executionLineReporter != null ? executionLineReporter.Report : null;
+                PythonScriptExecutor.Execute(scope, scriptToExecute, reportLine);
             });
 
             return Task.CompletedTask;
@@ -466,7 +500,7 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         /// </summary>
         /// <returns></returns>
         public override string ToString() {
-            return $"Category: {Category}, Item: {nameof(PythonScriptingInstruction)}, Source: {ScriptSource}, Text: {Script}, File: {ScriptFilePath}";
+            return $"Category: {Category}, Item: {nameof(PythonScriptingInstruction)}, {PythonScriptSourceHelper.FormatScriptSummary(ScriptSource, Script, ScriptFilePath)}";
         }
 
         private void ClearScriptPreview() {

@@ -200,7 +200,7 @@
                         MinWidth="40"
                         Margin="5,0,0,0"
                         VerticalAlignment="Center"
-                        Text="{Binding Text}"
+                        Text="{Binding MiniDisplayText}"
                         TextAlignment="Right" />
                 </StackPanel>
             </mini:MiniSequenceItem.SequenceItemContent>

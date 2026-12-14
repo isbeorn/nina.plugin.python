@@ -34,6 +34,8 @@ using System.Collections.Generic;
 using System.ComponentModel.Composition;
 using System.IO;
 using System.Linq;
+using System.Runtime.Serialization;
+using System.Threading.Tasks;
 using System.Windows.Input;
 
 namespace NINA.Plugin.Python.PythonScriptingTestCategory {
@@ -172,8 +174,8 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
             this.messageBroker = messageBroker;
             this.symbolBroker = symbolBroker;
             this.templateLinkResolver = templateLinkResolver;
-            LoadScriptFromFileCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(SelectScriptFile);
-            RefreshScriptPreviewCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(RefreshScriptPreview);
+            LoadScriptFromFileCommand = new CommunityToolkit.Mvvm.Input.AsyncRelayCommand(SelectScriptFileAsync);
+            RefreshScriptPreviewCommand = new CommunityToolkit.Mvvm.Input.AsyncRelayCommand(RefreshScriptPreviewAsync);
         }
 
         private PythonScriptingCondition(PythonScriptingCondition copyMe) : this(
@@ -236,6 +238,10 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
             result = True
             """;
 
+        partial void OnScriptChanged(string value) {
+            Validate();
+        }
+
         [ObservableProperty]
         [property: JsonProperty]
         private bool scriptExpanded = true;
@@ -292,7 +298,7 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         public IList<string> Issues {
             get => issues;
             set {
-                issues = value.ToList();
+                issues = value?.ToList() ?? new List<string>();
                 RaisePropertyChanged();
             }
         }
@@ -301,7 +307,16 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
 
         public ICommand RefreshScriptPreviewCommand { get; }
 
-        private void SelectScriptFile() {
+        [OnDeserialized]
+        public void OnDeserialized(StreamingContext context) {
+            Validate();
+        }
+
+        public override void AfterParentChanged() {
+            Validate();
+        }
+
+        private async Task SelectScriptFileAsync() {
             var dialog = new OpenFileDialog {
                 Title = ScriptSource == PythonScriptSource.File ? "Select external Python condition script" : "Import Python condition script",
                 FileName = "",
@@ -321,23 +336,39 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                     return;
                 }
 
-                RefreshScriptPreview();
+                await RefreshScriptPreviewAsync();
                 return;
             }
 
             try {
-                Script = PythonScriptSourceHelper.ImportScriptFile(dialog.FileName);
+                string fileName = dialog.FileName;
+                Script = await Task.Run(() => PythonScriptSourceHelper.ImportScriptFile(fileName));
             } catch (Exception ex) {
                 Logger.Error("Failed to load Python condition script file", ex);
                 Notification.ShowError($"Failed to load Python condition script file: {ex.Message}");
             }
         }
 
-        private void RefreshScriptPreview() {
+        private async Task RefreshScriptPreviewAsync() {
+            string pathToRead = ScriptFilePath;
+            ScriptPreviewStatus = "Loading preview...";
+
             try {
-                ScriptPreview = PythonScriptSourceHelper.ReadScriptFile(ScriptFilePath);
-                ScriptPreviewStatus = $"Preview loaded from {PythonScriptSourceHelper.ResolveAbsoluteFilePath(ScriptFilePath)} at {DateTime.Now:G}.";
+                var result = await Task.Run(() => (
+                    Content: PythonScriptSourceHelper.ReadScriptFile(pathToRead),
+                    ResolvedPath: PythonScriptSourceHelper.ResolveAbsoluteFilePath(pathToRead)));
+
+                if (!string.Equals(ScriptFilePath, pathToRead, StringComparison.Ordinal)) {
+                    return;
+                }
+
+                ScriptPreview = result.Content;
+                ScriptPreviewStatus = $"Preview loaded from {result.ResolvedPath} at {DateTime.Now:G}.";
             } catch (Exception ex) {
+                if (!string.Equals(ScriptFilePath, pathToRead, StringComparison.Ordinal)) {
+                    return;
+                }
+
                 ScriptPreview = string.Empty;
                 ScriptPreviewStatus = $"Preview failed: {ex.Message}";
                 Logger.Error("Failed to refresh Python condition script preview", ex);
@@ -347,7 +378,10 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
 
         public override bool Check(ISequenceItem previousItem, ISequenceItem nextItem) {
             var scriptToExecute = PythonScriptSourceHelper.GetScriptExecutionSource(ScriptSource, Script, ScriptFilePath);
-            using var executionLineReporter = new PythonScriptExecutionLineReporter(lineNumber => CurrentExecutionLine = lineNumber);
+            bool traceExecution = PythonScriptSourceHelper.ShouldTraceExecutionLines(ScriptSource, ScriptExpanded, ScriptPreviewExpanded);
+            using var executionLineReporter = traceExecution
+                ? new PythonScriptExecutionLineReporter(lineNumber => CurrentExecutionLine = lineNumber)
+                : null;
 
             var result = PythonRuntimeManager.Execute(() => {
                 using var scope = Py.CreateScope();
@@ -418,7 +452,8 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                 PythonScriptScopeHelper.RegisterSymbolSnapshot(scope, this.symbolBroker);
                 PythonScriptScopeHelper.RegisterSequenceVariableSnapshot(scope, Parent);
 
-                PythonScriptExecutor.Execute(scope, scriptToExecute, executionLineReporter.Report);
+                Action<int> reportLine = executionLineReporter != null ? executionLineReporter.Report : null;
+                PythonScriptExecutor.Execute(scope, scriptToExecute, reportLine);
 
                 if (!scope.Contains("result")) {
                     throw new SequenceEntityFailedException("Python condition script must assign a result value.");
@@ -438,6 +473,10 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         public bool Validate() {
             var i = new List<string>();
 
+            if (ScriptSource == PythonScriptSource.Inline && string.IsNullOrWhiteSpace(Script)) {
+                i.Add("Python condition script must not be empty.");
+            }
+
             if (!PythonScriptSourceHelper.TryValidateScriptSource(ScriptSource, ScriptFilePath, out string issue)) {
                 i.Add(issue);
             }
@@ -447,7 +486,7 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         }
 
         public override string ToString() {
-            return $"Category: {Category}, Item: {nameof(PythonScriptingCondition)}, Source: {ScriptSource}, Script: {Script}, File: {ScriptFilePath}";
+            return $"Category: {Category}, Item: {nameof(PythonScriptingCondition)}, {PythonScriptSourceHelper.FormatScriptSummary(ScriptSource, Script, ScriptFilePath)}";
         }
 
         private void ClearScriptPreview() {

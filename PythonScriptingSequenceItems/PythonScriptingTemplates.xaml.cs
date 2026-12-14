@@ -9,6 +9,7 @@ using System.Runtime.Versioning;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 
 namespace NINA.Plugin.Python.PythonScriptingTestCategory {
@@ -74,6 +75,22 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                 new PropertyMetadata(null)
             );
 
+        private static readonly DependencyProperty ThemePrimaryAnchorBrushProperty =
+            DependencyProperty.RegisterAttached(
+                "ThemePrimaryAnchorBrush",
+                typeof(Brush),
+                typeof(TextEditorHelper),
+                new PropertyMetadata(null, OnThemeAnchorBrushChanged)
+            );
+
+        private static readonly DependencyProperty ThemeBackgroundAnchorBrushProperty =
+            DependencyProperty.RegisterAttached(
+                "ThemeBackgroundAnchorBrush",
+                typeof(Brush),
+                typeof(TextEditorHelper),
+                new PropertyMetadata(null, OnThemeAnchorBrushChanged)
+            );
+
         private static void OnBindableTextChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) {
             if (d is not TextEditor editor)
                 return;
@@ -94,8 +111,19 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
             editor.Loaded -= EditorOnLoaded;
 
             if (e.NewValue is true) {
+                editor.SetResourceReference(ThemePrimaryAnchorBrushProperty, "PrimaryBrush");
+                editor.SetResourceReference(ThemeBackgroundAnchorBrushProperty, "SecondaryBackgroundBrush");
                 ApplyApplicationTheme(editor);
                 editor.Loaded += EditorOnLoaded;
+            } else {
+                editor.ClearValue(ThemePrimaryAnchorBrushProperty);
+                editor.ClearValue(ThemeBackgroundAnchorBrushProperty);
+            }
+        }
+
+        private static void OnThemeAnchorBrushChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) {
+            if (d is TextEditor editor && GetUseApplicationTheme(editor)) {
+                ApplyApplicationTheme(editor);
             }
         }
 
@@ -126,26 +154,25 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
             var border = GetApplicationBrush(editor, "BorderBrush", editor.BorderBrush);
             var currentLine = WithOpacity(GetApplicationBrush(editor, "TertiaryBackgroundBrush", background), 0.35);
             var selection = GetApplicationBrush(editor, "ButtonBackgroundSelectedBrush", currentLine);
-            var selectionForeground = GetApplicationBrush(editor, "ButtonForegroundBrush", foreground);
             var accent = GetApplicationBrush(editor, "PrimaryBrush", foreground);
 
-            editor.Background = background;
-            editor.Foreground = foreground;
-            editor.BorderBrush = border;
-            editor.LineNumbersForeground = mutedForeground;
-
-            editor.TextArea.Background = background;
-            editor.TextArea.Foreground = foreground;
-            editor.TextArea.BorderBrush = border;
+            editor.TextArea.SetResourceReference(Control.BackgroundProperty, "SecondaryBackgroundBrush");
+            editor.TextArea.SetResourceReference(Control.ForegroundProperty, "ButtonForegroundBrush");
+            editor.TextArea.SetResourceReference(Control.BorderBrushProperty, "BorderBrush");
             editor.TextArea.SelectionBrush = selection;
-            editor.TextArea.SelectionForeground = selectionForeground;
-            editor.TextArea.SelectionBorder = new Pen(accent, 1);
+            editor.TextArea.SelectionForeground = foreground;
+            editor.TextArea.SelectionBorder = CreateFrozenPen(accent, 1);
             editor.TextArea.Caret.CaretBrush = accent;
             editor.TextArea.TextView.CurrentLineBackground = currentLine;
-            editor.TextArea.TextView.CurrentLineBorder = new Pen(border, 1);
+            editor.TextArea.TextView.CurrentLineBorder = CreateFrozenPen(border, 1);
             editor.TextArea.TextView.LinkTextForegroundBrush = accent;
             editor.TextArea.TextView.NonPrintableCharacterBrush = mutedForeground;
             editor.Options.HighlightCurrentLine = true;
+
+            if (editor.GetValue(ExecutionLineRendererProperty) is ExecutionLineBackgroundRenderer renderer) {
+                renderer.InvalidateHighlightBrush();
+                editor.TextArea.TextView.InvalidateLayer(renderer.Layer);
+            }
         }
 
         private static ExecutionLineBackgroundRenderer GetOrCreateExecutionLineRenderer(TextEditor editor) {
@@ -167,11 +194,25 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         private static Brush WithOpacity(Brush brush, double opacity) {
             var clone = brush?.CloneCurrentValue() ?? Brushes.Transparent.CloneCurrentValue();
             clone.Opacity *= opacity;
+            if (clone.CanFreeze) {
+                clone.Freeze();
+            }
+
             return clone;
+        }
+
+        private static Pen CreateFrozenPen(Brush brush, double thickness) {
+            var pen = new Pen(brush, thickness);
+            if (pen.CanFreeze) {
+                pen.Freeze();
+            }
+
+            return pen;
         }
 
         private sealed class ExecutionLineBackgroundRenderer : IBackgroundRenderer {
             private readonly TextEditor editor;
+            private Brush cachedHighlightBrush;
 
             public ExecutionLineBackgroundRenderer(TextEditor editor) {
                 this.editor = editor;
@@ -181,6 +222,10 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
 
             public int LineNumber { get; set; }
 
+            public void InvalidateHighlightBrush() {
+                cachedHighlightBrush = null;
+            }
+
             public void Draw(TextView textView, DrawingContext drawingContext) {
                 if (LineNumber <= 0 || editor.Document == null || LineNumber > editor.Document.LineCount) {
                     return;
@@ -189,7 +234,7 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                 textView.EnsureVisualLines();
 
                 DocumentLine line = editor.Document.GetLineByNumber(LineNumber);
-                var background = WithOpacity(GetApplicationBrush(editor, "PrimaryBrush", editor.Foreground), 0.16);
+                var background = cachedHighlightBrush ??= WithOpacity(GetApplicationBrush(editor, "PrimaryBrush", editor.Foreground), 0.16);
 
                 foreach (Rect rect in BackgroundGeometryBuilder.GetRectsForSegment(textView, line)) {
                     drawingContext.DrawRectangle(

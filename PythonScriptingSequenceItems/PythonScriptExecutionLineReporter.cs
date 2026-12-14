@@ -14,7 +14,7 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         private int pendingLine;
         private long lastUpdateMilliseconds;
         private bool updateScheduled;
-        private bool disposed;
+        private volatile bool disposed;
 
         public PythonScriptExecutionLineReporter(Action<int> setCurrentLine) {
             this.setCurrentLine = setCurrentLine ?? throw new ArgumentNullException(nameof(setCurrentLine));
@@ -114,9 +114,15 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
             }
         }
 
+        private bool IsDisposed() {
+            lock (syncRoot) {
+                return disposed;
+            }
+        }
+
         private void SetCurrentLine(int lineNumber, bool force) {
             if (dispatcher == null || dispatcher.CheckAccess()) {
-                if (force || !disposed) {
+                if (force || !IsDisposed()) {
                     setCurrentLine(lineNumber);
                 }
 
@@ -124,7 +130,7 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
             }
 
             dispatcher.BeginInvoke(new Action(() => {
-                if (force || !disposed) {
+                if (force || !IsDisposed()) {
                     setCurrentLine(lineNumber);
                 }
             }), DispatcherPriority.Background);

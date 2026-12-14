@@ -2,6 +2,7 @@ using NINA.Core.Model;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -33,7 +34,10 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
     }
 
     public static class PythonScriptSourceHelper {
-        private static readonly Regex environmentVariablePattern = new Regex("%[^%]+%", RegexOptions.Compiled);
+        internal const long MaxPreviewFileSizeBytes = 2 * 1024 * 1024;
+        private static readonly Regex environmentVariablePattern = new Regex("%[A-Za-z_][A-Za-z0-9_()]*%", RegexOptions.Compiled);
+        private static readonly char[] invalidPathChars = Path.GetInvalidPathChars();
+        private static readonly char[] invalidFileNameChars = Path.GetInvalidFileNameChars();
 
         public static IReadOnlyList<PythonScriptSourceOption> SourceOptions { get; } = new[] {
             new PythonScriptSourceOption(PythonScriptSource.Inline, "Inline"),
@@ -46,6 +50,35 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
             return scriptSource == PythonScriptSource.File
                 ? "Select external Python script file"
                 : "Import script from file into inline editor";
+        }
+
+        public static string GetMiniDisplayText(PythonScriptSource scriptSource, string scriptFilePath) {
+            if (scriptSource == PythonScriptSource.File && !string.IsNullOrWhiteSpace(scriptFilePath)) {
+                string fileName = Path.GetFileName(scriptFilePath.Trim());
+                if (!string.IsNullOrWhiteSpace(fileName)) {
+                    return fileName;
+                }
+            }
+
+            return "Python";
+        }
+
+        public static string FormatScriptSummary(PythonScriptSource scriptSource, string inlineScript, string scriptFilePath) {
+            if (scriptSource == PythonScriptSource.File) {
+                return $"Source: {scriptSource}, File: {scriptFilePath}";
+            }
+
+            int lineCount = string.IsNullOrEmpty(inlineScript)
+                ? 0
+                : inlineScript.Split('\n').Length;
+            int charCount = inlineScript?.Length ?? 0;
+            return $"Source: {scriptSource}, Lines: {lineCount}, Length: {charCount}";
+        }
+
+        public static bool ShouldTraceExecutionLines(PythonScriptSource scriptSource, bool scriptExpanded, bool scriptPreviewExpanded) {
+            return scriptSource == PythonScriptSource.File
+                ? scriptPreviewExpanded
+                : scriptExpanded;
         }
 
         public static PythonScriptExecutionSource GetScriptExecutionSource(
@@ -66,6 +99,12 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
 
         public static string ReadScriptFile(string scriptFilePath) {
             string resolvedPath = ResolveAbsoluteFilePath(scriptFilePath);
+            var fileInfo = new FileInfo(resolvedPath);
+            if (fileInfo.Exists && fileInfo.Length > MaxPreviewFileSizeBytes) {
+                throw new InvalidOperationException(
+                    $"Python script preview is limited to {MaxPreviewFileSizeBytes / (1024 * 1024)} MB (file is {fileInfo.Length / (1024 * 1024.0):0.1} MB).");
+            }
+
             return ReadAllTextUtf8(resolvedPath);
         }
 
@@ -105,8 +144,38 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                 return false;
             }
 
+            if (Path.EndsInDirectorySeparator(trimmedPath)) {
+                issue = "Python script file path must point to a file, not a directory.";
+                return false;
+            }
+
+            if (trimmedPath.IndexOfAny(invalidPathChars) >= 0) {
+                issue = "Python script file path contains invalid path characters.";
+                return false;
+            }
+
             try {
-                Path.GetFullPath(trimmedPath);
+                string fullPath = Path.GetFullPath(trimmedPath);
+                string fileName = Path.GetFileName(fullPath);
+                if (string.IsNullOrWhiteSpace(fileName)) {
+                    issue = "Python script file path must include a file name.";
+                    return false;
+                }
+
+                if (fileName.IndexOfAny(invalidFileNameChars) >= 0) {
+                    issue = "Python script file name contains invalid characters.";
+                    return false;
+                }
+
+                string root = Path.GetPathRoot(fullPath) ?? string.Empty;
+                string remainder = fullPath.Substring(root.Length);
+                foreach (string segment in remainder.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries)) {
+                    if (segment.IndexOfAny(invalidFileNameChars) >= 0) {
+                        issue = "Python script file path contains invalid characters.";
+                        return false;
+                    }
+                }
+
                 return true;
             } catch (Exception ex) {
                 issue = $"Python script file path is not valid: {ex.Message}";
