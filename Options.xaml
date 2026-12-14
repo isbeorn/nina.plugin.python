@@ -126,7 +126,7 @@
                             Each script can be inline or file-backed. File-backed scripts store only an absolute path and read the external UTF-8 Python file when they run or are checked.
                         </TextBlock>
                         <TextBlock Style="{StaticResource DocBodyText}">
-                            Use the setup check first, then use the Instruction, Condition, Trigger, Lookup, and Examples tabs while building sequencer scripts.
+                            Use the setup check first, then use the Setup, How It Runs, Instruction, Condition, Trigger, Lookup, Examples and Troubleshooting tabs while building sequencer scripts.
                         </TextBlock>
 
                         <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="Setup Check" />
@@ -162,7 +162,7 @@
                             AcceptsReturn="True"
                             Background="{DynamicResource SecondaryBackgroundBrush}"
                             BorderBrush="{DynamicResource BorderBrush}"
-                            Foreground="{DynamicResource ButtonForegroundBrush}"
+                            Foreground="{DynamicResource PrimaryBrush}"
                             IsReadOnly="True"
                             Text="{Binding PythonSetupStatus, Mode=OneWay}"
                             TextWrapping="Wrap"
@@ -170,11 +170,11 @@
 
                         <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="What must be installed" />
                         <TextBlock Style="{StaticResource DocBodyText}">
-                            - 64-bit N.I.N.A. and 64-bit Python must be used together.<LineBreak />
-                            - Without PYTHONNET_PYDLL or PYTHONNET_VENV, the plugin searches for Python through the Python launcher and known Python install folders. It uses the Python 3 installation selected by the launcher, or the highest discovered Python 3 install.<LineBreak />
+                            - 64-bit N.I.N.A. requires a compatible 64-bit Python 3 installation (Python 3.7 to 3.14 for the bundled pythonnet runtime).<LineBreak />
+                            - Without PYTHONNET_PYDLL or PYTHONNET_VENV, the plugin searches for compatible 64-bit Python 3 installations through the Python launcher (py -3-64, then py -3) and standard Python install folders, picking the highest supported Python 3 install.<LineBreak />
                             - If Python is installed somewhere else, set PYTHONNET_PYDLL to the full path of the Python DLL and restart N.I.N.A.<LineBreak />
-                            - To use a virtual environment, set PYTHONNET_VENV to the virtual environment root directory and restart N.I.N.A.<LineBreak />
-                            - Python.Runtime.dll is deployed with the plugin. The CPython runtime DLL itself is loaded from your Python installation, not copied into the plugin folder.</TextBlock>
+                            - To use a virtual environment, click Set up default venv or set PYTHONNET_VENV to the virtual environment root directory.<LineBreak />
+                            - Python.Runtime.dll and ICSharpCode.AvalonEdit.dll are deployed with the plugin. The CPython runtime DLL itself is loaded from your Python installation, not copied into the plugin folder.</TextBlock>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
@@ -185,7 +185,7 @@
                         <TextBlock Style="{StaticResource DocHeadingText}" Text="Runtime Setup" />
                         <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="Python version and bitness" />
                         <TextBlock Style="{StaticResource DocBodyText}">
-                            The embedded runtime is loaded through pythonnet. Python must match the bitness of N.I.N.A.; for normal N.I.N.A. installations this means 64-bit Python. A 32-bit Python installation cannot be loaded into a 64-bit process.
+                            The embedded runtime is loaded through pythonnet and supports Python 3.7 through 3.14. Python must match the bitness of N.I.N.A.; for normal N.I.N.A. installations this means 64-bit Python. Automatic discovery ignores 32-bit and unsupported Python installations.
                         </TextBlock>
                         <TextBlock Style="{StaticResource DocBodyText}">
                             A typical user install path uses the installed Python 3 version in the folder and DLL name:
@@ -196,9 +196,14 @@
                             </ScrollViewer>
                         </Border>
 
+                        <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="Quick setup buttons" />
+                        <TextBlock Style="{StaticResource DocBodyText}">
+                            On the Summary tab, Get Python opens the Windows Python downloads page. Set up default venv creates or repairs %LOCALAPPDATA%\NINA\PythonScripting\.venv from the discovered Python 3 installation, ensures pip is installed and sets PYTHONNET_VENV for both the current N.I.N.A. process and your Windows user account. If Python has not been initialized yet in the current session, you can run Test Python setup immediately without restarting N.I.N.A.
+                        </TextBlock>
+
                         <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="Using a custom Python install" />
                         <TextBlock Style="{StaticResource DocBodyText}">
-                            If Python is installed somewhere else, set the PYTHONNET_PYDLL environment variable to the exact Python DLL path. Use the DLL path, not python.exe.
+                            If Python is installed somewhere else, set the PYTHONNET_PYDLL environment variable to the exact Python DLL path. Environment variables in the path (such as %LOCALAPPDATA%) are expanded automatically. Use the DLL path, not python.exe.
                         </TextBlock>
                         <Border Style="{StaticResource DocCodeBorder}">
                             <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
@@ -206,12 +211,12 @@
                             </ScrollViewer>
                         </Border>
                         <TextBlock Style="{StaticResource DocBodyText}">
-                            Restart N.I.N.A. after changing the environment variable. The Python runtime DLL is resolved only before the embedded interpreter is initialized.
+                            Restart N.I.N.A. after changing the environment variable if the embedded interpreter was already initialized. The Python runtime DLL is resolved only before the embedded interpreter is initialized.
                         </TextBlock>
 
                         <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="Using a virtual environment" />
                         <TextBlock Style="{StaticResource DocBodyText}">
-                            Set PYTHONNET_VENV to the virtual environment root directory, not Scripts\python.exe. The plugin reads pyvenv.cfg, uses the venv executable as the embedded program name, and loads the CPython DLL from the base Python installation recorded by the venv.
+                            Set PYTHONNET_VENV to the virtual environment root directory, not Scripts\python.exe. The plugin reads pyvenv.cfg, uses the venv executable as the embedded program name, sets VIRTUAL_ENV, places the venv Scripts directory ahead of the base Python folder on PATH and loads the CPython DLL from the base Python installation recorded by the venv. If both PYTHONNET_VENV and PYTHONNET_PYDLL are set, both must point to the same Python major.minor version.
                         </TextBlock>
                         <Border Style="{StaticResource DocCodeBorder}">
                             <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
@@ -234,7 +239,7 @@
 
                         <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="Deployment files" />
                         <TextBlock Style="{StaticResource DocBodyText}">
-                            The plugin deploys its own assembly, configuration files, dependency metadata, and Python.Runtime.dll to the local N.I.N.A. plugin folder. The real CPython DLL remains part of the Python installation and is selected through the default path, PYTHONNET_PYDLL, or the base Python installation recorded by PYTHONNET_VENV.
+                            The plugin deploys its own assembly, configuration files, dependency metadata, ICSharpCode.AvalonEdit.dll and Python.Runtime.dll to the local N.I.N.A. plugin folder. The real CPython DLL remains part of the Python installation and is selected through automatic discovery (Python launcher and standard install folders), PYTHONNET_PYDLL or the base Python installation recorded by PYTHONNET_VENV.
                         </TextBlock>
 
                         <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="When to use the setup test" />
@@ -274,10 +279,15 @@
                             File mode requires a fully qualified path such as C:\Scripts\script.py or \\server\share\script.py. Relative paths, environment variables, and path shortcuts such as %USERPROFILE%, $env:USERPROFILE, and ~ are rejected. Validation checks only the path string; it does not check whether the file, drive, or network share exists.
                         </TextBlock>
                         <TextBlock Style="{StaticResource DocBodyText}">
-                            The dots button follows the selected source mode. In Inline mode it imports a file into the inline editor. In File mode it selects the external script path. File mode preview is read only and refreshes only when the refresh button is clicked. Execution always reads the file again and does not use preview text.
+                            The dots button follows the selected source mode. In Inline mode it imports a file into the inline editor. In File mode it selects the external script path and loads the preview asynchronously. File mode preview is read only, capped at 2 MB and refreshes when a file is selected or the refresh button is clicked. Execution always reads the full file again and does not use preview text.
                         </TextBlock>
                         <TextBlock Style="{StaticResource DocBodyText}">
-                            File-backed scripts receive __file__ with the resolved absolute path. Inline scripts do not receive __file__. File-backed condition and trigger predicate scripts are read every check, so keep those files local, small, and fast; an unavailable network path can delay the sequence while the check is running.
+                            File-backed scripts receive __file__ with the resolved absolute path. Inline scripts do not receive __file__. File-backed condition and trigger predicate scripts are read every check, so keep those files local, small and fast; an unavailable network path can delay the sequence while the check is running.
+                        </TextBlock>
+
+                        <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="Execution line highlighting" />
+                        <TextBlock Style="{StaticResource DocBodyText}">
+                            When an inline script editor (or File Preview in File mode) is expanded, the plugin traces line transitions and highlights the currently executing line in the editor. Collapse the editor or preview to run without line-tracing overhead.
                         </TextBlock>
 
                         <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="Threading and the GIL" />
@@ -292,7 +302,7 @@
 
                         <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="Symbols and sequencer variables" />
                         <TextBlock Style="{StaticResource DocBodyText}">
-                            Each script scope receives read-only snapshots of current N.I.N.A. symbol broker values and functions, plus a live view of in-scope sequencer variables. Symbol values are available through the symbols mapping and through direct read-only variables named with sanitized Category_Key names, for example NINA_MoonAltitude or Image_HFR. Functions are available through the symbolFunctions mapping and through direct read-only callables named with sanitized Category_Key names, for example Time_Now() or Math_Round(value, digits). Use getSymbolProvider(name) to get an existing custom symbol provider owned by this plugin, or register it when it does not exist. Sequencer variables from Define Variable and Define Scoped Variable are available through variables by their N.I.N.A. variable name and through direct read-only Var_name aliases, for example Var_IsObservationParam. Variables that have not been executed or do not currently evaluate have a None value. Use setVariable(variable, value) to update a sequencer variable. Function arguments are evaluated by Python before the symbol function is invoked. Assigning to one of these protected names raises a Python syntax error before the script runs.
+                            Each script scope receives read-only snapshots of current N.I.N.A. symbol broker values and functions, plus a live read-only collections.abc.Mapping view of in-scope sequencer variables. Symbol values are available through the symbols mapping and through direct read-only variables named with sanitized Category_Key names, for example NINA_MoonAltitude or Image_HFR. Functions are available through the symbolFunctions mapping and through direct read-only callables named with sanitized Category_Key names, for example Time_Now() or Math_Round(value, digits). Use getSymbolProvider(name) to get an existing custom symbol provider owned by this plugin or register it when it does not exist; newly published symbols are visible to N.I.N.A. expressions immediately and to later script runs, not the current scope's symbols snapshot. Sequencer variables from Define Variable and Define Scoped Variable are available through variables by their N.I.N.A. variable name and through direct read-only Var_name aliases, for example Var_IsObservationParam (Define Constant and Define Local Constant are not included). Variables that have not been executed or do not currently evaluate return None, and numeric values read back as Python float. Use setVariable(variable, value) to update an executed sequencer variable (accepting bool as 1/0, numbers, strings, Python datetime.datetime and .NET DateTime/DateTimeOffset; rejecting None, NaN and infinity; rolling back on invalid evaluation). Function arguments are evaluated by Python before the symbol function is invoked. Assigning to or shadowing one of these protected names raises a Python syntax error before the script runs.
                         </TextBlock>
                         <Border Style="{StaticResource DocCodeBorder}">
                             <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
@@ -359,8 +369,8 @@ camera.Disconnect().Wait()</TextBox>
                         <TextBlock Style="{StaticResource DocBodyText}">
                             - The embedded Python runtime is initialized if this is the first Python use in the current N.I.N.A. process.<LineBreak />
                             - A fresh Python scope is created for the instruction run.<LineBreak />
-                            - N.I.N.A. services, mediators, helper objects, progress, token, and helper .NET types are injected into that scope.<LineBreak />
-                            - The script text is executed.<LineBreak />
+                            - N.I.N.A. services, mediators, helper objects, progress, token, helper .NET types, symbol broker snapshots (symbols, symbolFunctions, getSymbolProvider and direct Category_Key names) and live sequencer variable helpers (variables, setVariable and direct Var_name aliases) are injected into that scope.<LineBreak />
+                            - The script text is executed, with live line highlighting when the editor or File Preview is expanded.<LineBreak />
                             - The Python scope is disposed after execution, even when the script throws.<LineBreak />
                             - If the script throws, the sequencer treats the instruction as failed.</TextBlock>
 
@@ -382,7 +392,7 @@ camera.Disconnect().Wait()</TextBox>
 
                         <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="Editing guidance" />
                         <TextBlock Style="{StaticResource DocBodyText}">
-                            Keep scripts small and explicit. Prefer calling existing N.I.N.A. services over duplicating device logic in Python. If a script grows large, put reusable Python code in a module installed on the selected Python path, then import it from the instruction script.
+                            Keep scripts small and explicit. Prefer calling existing N.I.N.A. services over duplicating device logic in Python. If a script grows large, switch the source selector to File mode to edit it in your preferred editor, or put reusable Python code in a module installed on the selected Python path and import it from the instruction script.
                         </TextBlock>
 
                         <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="Failure behavior" />
@@ -411,13 +421,13 @@ camera.Disconnect().Wait()</TextBox>
                         <TextBlock Style="{StaticResource DocBodyText}">
                             - The embedded Python runtime is initialized if this is the first Python use in the current N.I.N.A. process.<LineBreak />
                             - A fresh Python scope is created for this check.<LineBreak />
-                            - The check is triggered by the sequential execution strategy while selecting the next item, after each item completes, and after the block finishes to decide whether to repeat.<LineBreak />
-                            - The same N.I.N.A. services and mediators used by the instruction are injected into that scope.<LineBreak />
-                            - Condition context values previousItem, nextItem, parent, and condition are injected.<LineBreak />
-                            - Common helper .NET types such as TimeSpan, Guid, Coordinates, TopocentricCoordinates, SiderealShiftTrackingRate, and FilterInfo are injected.<LineBreak />
-                            - The script text is executed.<LineBreak />
+                            - The check is triggered by the sequential execution strategy while selecting the next item, after each item completes and after the block finishes to decide whether to repeat.<LineBreak />
+                            - The same N.I.N.A. services, mediators, symbol broker snapshots and live sequencer variable helpers used by the instruction are injected into that scope.<LineBreak />
+                            - Condition context values previousItem, nextItem, parent and condition are injected.<LineBreak />
+                            - Common helper .NET types including TimeSpan, Guid, CaptureSequence, Coordinates, TopocentricCoordinates, SiderealShiftTrackingRate, FilterInfo and PrepareImageParameters are injected.<LineBreak />
+                            - The script text is executed, with live line highlighting when the editor or File Preview is expanded.<LineBreak />
                             - The variable result is read with normal Python truthiness.<LineBreak />
-                            - If the script throws or does not assign result, the condition fails and evaluates false.</TextBlock>
+                            - Inline mode requires a non-empty condition script during validation. If the script throws or does not assign result, the condition fails and evaluates false.</TextBlock>
 
                         <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="Default script" />
                         <TextBlock Style="{StaticResource DocBodyText}">
@@ -499,11 +509,12 @@ result = profile is not None</TextBox>
                         <TextBlock Style="{StaticResource DocBodyText}">
                             - The embedded Python runtime is initialized if this is the first Python use in the current N.I.N.A. process.<LineBreak />
                             - A fresh Python scope is created for this predicate evaluation.<LineBreak />
-                            - The same N.I.N.A. services and mediators used by instruction and condition scripts are injected into that scope.<LineBreak />
-                            - Trigger context values phase, previousItem, nextItem, parent, trigger, triggerRunner, and state are injected.<LineBreak />
-                            - Common helper .NET types such as TimeSpan, Guid, Coordinates, TopocentricCoordinates, SiderealShiftTrackingRate, and FilterInfo are injected.<LineBreak />
-                            - The script text is executed.<LineBreak />
+                            - The same N.I.N.A. services, mediators, symbol broker snapshots and live sequencer variable helpers used by instruction and condition scripts are injected into that scope.<LineBreak />
+                            - Trigger context values phase, previousItem, nextItem, parent, trigger, triggerRunner and state are injected.<LineBreak />
+                            - Common helper .NET types including TimeSpan, Guid, CaptureSequence, Coordinates, TopocentricCoordinates, SiderealShiftTrackingRate, FilterInfo and PrepareImageParameters are injected.<LineBreak />
+                            - The script text is executed, with live line highlighting when the editor or File Preview is expanded.<LineBreak />
                             - The variable result is read with normal Python truthiness.<LineBreak />
+                            - Validation requires a non-empty inline script (or valid absolute file path) and at least one Triggered Instruction.<LineBreak />
                             - If result is truthy, N.I.N.A. executes the configured Triggered Instructions.</TextBlock>
 
                         <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="Default script" />
@@ -566,11 +577,14 @@ result = phase == "before" and camera_info.Connected</TextBox>
             </TabItem>
 
             <TabItem Header="Lookup">
-                <ScrollViewer Style="{StaticResource DocTabScrollViewer}">
+                <ScrollViewer
+                    HorizontalScrollBarVisibility="Auto"
+                    Padding="8"
+                    VerticalScrollBarVisibility="Auto">
                     <StackPanel Style="{StaticResource DocContentPanel}">
                         <TextBlock Style="{StaticResource DocHeadingText}" Text="Interface Lookup" />
                         <TextBlock Style="{StaticResource DocBodyText}">
-                            Use this table while writing instruction, condition, or trigger scripts. It maps Python variable names to the injected .NET interfaces, helper types, symbol snapshot mappings, instruction helpers, condition context values, trigger context values, and file-mode context values. The filter searches the Python name, interface/type, category, and description. Select a row to show the available members and Python usage directly below it.
+                            Use this table while writing instruction, condition or trigger scripts. It maps Python variable names to the injected .NET interfaces, helper types, symbol snapshot mappings, custom symbol provider helper, sequencer variable helpers, instruction helpers, condition context values, trigger context values and file-mode context values. The filter searches the Python name, interface/type, category and description. Select a row to show the available members and Python usage directly below it.
                         </TextBlock>
                         <TextBox
                             MinWidth="260"
@@ -894,7 +908,7 @@ result = phase == "before" and count % 5 == 0</TextBox>
 
                         <TextBlock Style="{StaticResource DocSectionHeadingText}" Text="Syntax highlighting works but colors look wrong" />
                         <TextBlock Style="{StaticResource DocBodyText}">
-                            The editor uses N.I.N.A. application brushes for its surface, caret, selection, line numbers, and foreground. If the application color profile changes while the options page is already open, close and reopen the plugin options page if AvalonEdit does not repaint all internal editor elements immediately.
+                            The Advanced Sequencer Python script editors bind to N.I.N.A. application theme brushes for their surface, caret, selection, line numbers, execution highlight and foreground, and refresh automatically when N.I.N.A.'s color profile changes. If any internal AvalonEdit element still shows stale colors after a theme switch, collapse and reopen the script expander to force a full redraw.
                         </TextBlock>
                     </StackPanel>
                 </ScrollViewer>

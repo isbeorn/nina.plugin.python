@@ -52,19 +52,12 @@ namespace NINA.Plugin.Python {
     /// </summary>
     [Export(typeof(IPluginManifest))]
     public class PythonScripting : PluginBase, INotifyPropertyChanged {
-        private PluginOptionsAccessor pluginSettings;
-        private IProfileService profileService;
+        private ICollectionView interfaceLookup;
         private string pythonSetupStatus = "Python setup has not been tested in this N.I.N.A. session.";
         private string interfaceLookupFilter = string.Empty;
 
         [ImportingConstructor]
         public PythonScripting(IProfileService profileService, IOptionsVM options, IImageSaveMediator imageSaveMediator) {
-            // This helper class can be used to store plugin settings that are dependent on the current profile
-            this.pluginSettings = new PluginOptionsAccessor(profileService, Guid.Parse(this.Identifier));
-            this.profileService = profileService;
-            var interfaceLookup = CreateInterfaceLookup();
-            InterfaceLookup = CollectionViewSource.GetDefaultView(interfaceLookup);
-            InterfaceLookup.Filter = FilterInterfaceLookup;
             TestPythonSetupCommand = new CommunityToolkit.Mvvm.Input.AsyncRelayCommand(TestPythonSetup);
             SetupPythonEnvironmentCommand = new CommunityToolkit.Mvvm.Input.AsyncRelayCommand(SetupPythonEnvironment);
             OpenPythonDownloadCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(OpenPythonDownloadPage);
@@ -76,7 +69,17 @@ namespace NINA.Plugin.Python {
 
         public ICommand OpenPythonDownloadCommand { get; }
 
-        public ICollectionView InterfaceLookup { get; }
+        public ICollectionView InterfaceLookup {
+            get {
+                if (interfaceLookup == null) {
+                    var entries = CreateInterfaceLookup();
+                    interfaceLookup = CollectionViewSource.GetDefaultView(entries);
+                    interfaceLookup.Filter = FilterInterfaceLookup;
+                }
+
+                return interfaceLookup;
+            }
+        }
 
         public string InterfaceLookupFilter {
             get => interfaceLookupFilter;
@@ -86,7 +89,7 @@ namespace NINA.Plugin.Python {
                 }
 
                 interfaceLookupFilter = value ?? string.Empty;
-                InterfaceLookup.Refresh();
+                interfaceLookup?.Refresh();
                 RaisePropertyChanged();
             }
         }
@@ -188,22 +191,16 @@ namespace NINA.Plugin.Python {
                 || entry.Description.Contains(InterfaceLookupFilter, StringComparison.OrdinalIgnoreCase);
         }
 
-        private static IList<PythonInterfaceMemberEntry> CreateMemberLookup(PythonInterfaceLookupEntry entry) {
+        internal static IList<PythonInterfaceMemberEntry> CreateMemberLookup(PythonInterfaceLookupEntry entry) {
             if (entry == null) {
                 return new List<PythonInterfaceMemberEntry>();
             }
 
-            Type type = entry.LookupType ?? ResolveLookupType(entry.DotNetType);
-            if (type == null) {
-                return new List<PythonInterfaceMemberEntry> {
-                    new(
-                        "Runtime value",
-                        "Info",
-                        entry.DotNetType,
-                        entry.PythonName,
-                        "This script value is available at runtime. Check the injected object in a running script with type(value) or dir(value) if you need runtime-specific members.")
-                };
+            if (entry.LookupType == null) {
+                return CreateCustomRuntimeMembers(entry);
             }
+
+            Type type = entry.LookupType;
 
             BindingFlags flags = BindingFlags.Public | BindingFlags.Instance;
             if (entry.IsTypeObject) {
@@ -270,10 +267,11 @@ namespace NINA.Plugin.Python {
 
             foreach (var method in GetLookupMethods(type, flags).Where(x => !x.IsSpecialName && x.DeclaringType != typeof(object)).OrderBy(x => x.Name).ThenBy(x => x.GetParameters().Length)) {
                 bool returnsTask = typeof(Task).IsAssignableFrom(method.ReturnType);
+                bool returnsGenericTask = returnsTask && method.ReturnType.IsGenericType;
                 bool isStatic = method.IsStatic;
                 string target = GetMemberUsageTarget(entry, isStatic);
                 string call = $"{target}.{method.Name}({GetPythonParameterPlaceholder(method)})";
-                string usage = returnsTask ? $"{call}.Wait()" : call;
+                string usage = BuildMethodUsage(method, call, returnsTask, returnsGenericTask);
 
                 members.Add(new PythonInterfaceMemberEntry(
                     method.Name,
@@ -362,7 +360,28 @@ namespace NINA.Plugin.Python {
 
         private static string GetPythonParameterPlaceholder(MethodBase method) {
             var parameters = method.GetParameters();
-            return parameters.Length == 0 ? string.Empty : string.Join(", ", parameters.Select(x => x.Name));
+            return parameters.Length == 0
+                ? string.Empty
+                : string.Join(", ", parameters.Select(x => x.IsOut ? "None" : x.Name));
+        }
+
+        private static string BuildMethodUsage(MethodInfo method, string call, bool returnsTask, bool returnsGenericTask) {
+            var byRefParameters = method.GetParameters().Where(x => x.ParameterType.IsByRef).ToList();
+            if (byRefParameters.Count > 0) {
+                var tupleTargets = new List<string>();
+                if (method.ReturnType != typeof(void)) {
+                    tupleTargets.Add("result");
+                }
+
+                tupleTargets.AddRange(byRefParameters.Select(x => x.Name));
+                return $"{string.Join(", ", tupleTargets)} = {call}";
+            }
+
+            if (returnsGenericTask) {
+                return $"value = {call}.Result";
+            }
+
+            return returnsTask ? $"{call}.Wait()" : call;
         }
 
         private static string GetParameterSignature(ParameterInfo parameter) {
@@ -489,7 +508,10 @@ namespace NINA.Plugin.Python {
                 Type parameterType = parameter.ParameterType;
                 Type effectiveType = parameterType.IsByRef ? parameterType.GetElementType() : parameterType;
 
-                if (effectiveType == typeof(CancellationToken)) {
+                if (parameterType.IsByRef) {
+                    string modifier = parameter.IsOut ? "out" : "ref";
+                    parameterNotes.Add($"{parameter.Name}: .NET {modifier} parameter; pass a placeholder (such as None for out) and unpack the returned tuple in Python.");
+                } else if (effectiveType == typeof(CancellationToken)) {
                     parameterNotes.Add($"{parameter.Name}: pass the injected token so sequence cancellation can stop the operation.");
                 } else if (effectiveType == typeof(IProgress<ApplicationStatus>)) {
                     parameterNotes.Add($"{parameter.Name}: pass the injected progress object so N.I.N.A. can display status updates.");
@@ -529,48 +551,53 @@ namespace NINA.Plugin.Python {
             }
         }
 
-        private static Type ResolveLookupType(string dotNetType) {
-            if (string.IsNullOrWhiteSpace(dotNetType)) {
-                return null;
-            }
-
-            if (dotNetType == "System.TimeSpan") {
-                return typeof(TimeSpan);
-            }
-
-            if (dotNetType == "System.Guid") {
-                return typeof(Guid);
-            }
-
-            if (dotNetType == "CancellationToken") {
-                return typeof(CancellationToken);
-            }
-
-            if (dotNetType == "IProgress<ApplicationStatus>") {
-                return typeof(IProgress<ApplicationStatus>);
-            }
-
-            if (dotNetType.StartsWith("IPluggableBehaviorSelector<", StringComparison.Ordinal)) {
-                string genericArgumentName = dotNetType.Substring("IPluggableBehaviorSelector<".Length).TrimEnd('>');
-                var genericType = FindTypeByName("IPluggableBehaviorSelector`1");
-                var genericArgument = FindTypeByName(genericArgumentName);
-                return genericType != null && genericArgument != null ? genericType.MakeGenericType(genericArgument) : null;
-            }
-
-            return FindTypeByName(dotNetType);
-        }
-
-        private static Type FindTypeByName(string typeName) {
-            return AppDomain.CurrentDomain.GetAssemblies()
-                .SelectMany(GetLoadableTypes)
-                .FirstOrDefault(x => x.Name == typeName || x.FullName == typeName);
-        }
-
-        private static IEnumerable<Type> GetLoadableTypes(Assembly assembly) {
-            try {
-                return assembly.GetTypes();
-            } catch (ReflectionTypeLoadException ex) {
-                return ex.Types.Where(x => x != null);
+        private static IList<PythonInterfaceMemberEntry> CreateCustomRuntimeMembers(PythonInterfaceLookupEntry entry) {
+            switch (entry.PythonName) {
+                case "symbols":
+                    return new List<PythonInterfaceMemberEntry> {
+                        new("__getitem__", "Operator", "object symbols[string key]", "symbols[\"NINA_MoonAltitude\"]", "Reads a symbol value from the read-only snapshot captured when the scope was created. Raises KeyError when the key is missing."),
+                        new("get", "Method", "object get(string key, object default = None)", "symbols.get(\"Image_HFR\", None)", "Returns the snapshot symbol value or default when the key is not present."),
+                        new("__contains__", "Operator", "bool (key in symbols)", "\"Image_HFR\" in symbols", "Returns True when the sanitized Category_Key symbol is present in the snapshot."),
+                        new("keys", "Method", "KeysView keys()", "list(symbols.keys())", "Returns all sanitized Category_Key symbol names in the snapshot."),
+                        new("items", "Method", "ItemsView items()", "for name, value in symbols.items(): ...", "Iterates (name, value) pairs in the snapshot."),
+                        new("values", "Method", "ValuesView values()", "list(symbols.values())", "Returns all symbol values in the snapshot.")
+                    };
+                case "symbolFunctions":
+                    return new List<PythonInterfaceMemberEntry> {
+                        new("__getitem__", "Operator", "callable symbolFunctions[string key]", "symbolFunctions[\"Time_Now\"]()", "Gets a callable wrapper for a N.I.N.A. symbol function from the snapshot. Raises KeyError when the key is missing. Python evaluates arguments before invoking the function."),
+                        new("get", "Method", "callable get(string key, object default = None)", "fn = symbolFunctions.get(\"Math_Round\")", "Returns the callable wrapper or default when the function is not present."),
+                        new("__contains__", "Operator", "bool (key in symbolFunctions)", "\"Time_Now\" in symbolFunctions", "Returns True when the sanitized Category_Key function is present in the snapshot."),
+                        new("keys", "Method", "KeysView keys()", "list(symbolFunctions.keys())", "Returns all sanitized Category_Key symbol function names in the snapshot.")
+                    };
+                case "getSymbolProvider":
+                    var providerMembers = new List<PythonInterfaceMemberEntry> {
+                        new("getSymbolProvider", "Function", "ISymbolProvider getSymbolProvider(string name)", "provider = getSymbolProvider(\"MyProvider\")", "Gets an existing symbol provider owned by this plugin or registers a new one. Published symbols are visible to N.I.N.A. expressions immediately and to subsequent script scopes (not the current scope's symbols snapshot).")
+                    };
+                    var providerEntry = new PythonInterfaceLookupEntry("provider", GetFriendlyTypeName(typeof(ISymbolProvider)), typeof(ISymbolProvider), "Sequencer Symbols", "Returned ISymbolProvider instance.", false);
+                    providerMembers.AddRange(CreateMemberLookup(providerEntry));
+                    return providerMembers;
+                case "variables":
+                    return new List<PythonInterfaceMemberEntry> {
+                        new("__getitem__", "Operator", "object variables[string name]", "variables[\"IsObservationParam\"]", "Reads an in-scope Define Variable or Define Scoped Variable live from N.I.N.A. Raises KeyError if not in scope. Returns None if not yet executed or invalid. Numeric values return as float. Constants are not included."),
+                        new("get", "Method", "object get(string name, object default = None)", "variables.get(\"IsObservationParam\", None)", "Returns the live variable value or default when the variable is not in scope."),
+                        new("__contains__", "Operator", "bool (name in variables)", "\"IsObservationParam\" in variables", "Returns True when an in-scope sequencer variable with that name exists (False for non-string keys)."),
+                        new("keys", "Method", "KeysView keys()", "list(variables.keys())", "Returns the identifiers of all in-scope sequencer variables."),
+                        new("items", "Method", "ItemsView items()", "for name, value in variables.items(): ...", "Iterates (name, live_value) pairs for all in-scope sequencer variables."),
+                        new("values", "Method", "ValuesView values()", "list(variables.values())", "Returns live values for all in-scope sequencer variables.")
+                    };
+                case "setVariable":
+                    return new List<PythonInterfaceMemberEntry> {
+                        new("setVariable", "Function", "void setVariable(string | Var_name variable, object value)", "setVariable(Var_IsObservationParam, 1)", "Updates an in-scope Define Variable or Define Scoped Variable. Accepts a Var_name alias, string name or keyword argument (variable=Var_Name, value=...). The variable must have been executed already. Accepts bool (stored as 1/0), numbers, strings, Python datetime.datetime and .NET DateTime/DateTimeOffset; rejects None, NaN and infinity. Rolls back on evaluation error.")
+                    };
+                default:
+                    return new List<PythonInterfaceMemberEntry> {
+                        new(
+                            "Runtime value",
+                            "Info",
+                            entry.DotNetType,
+                            entry.PythonName,
+                            "This script value is available at runtime. Check the injected object in a running script with type(value) or dir(value) if you need runtime-specific members.")
+                    };
             }
         }
 
@@ -645,7 +672,7 @@ namespace NINA.Plugin.Python {
             return $"{name}<{string.Join(", ", type.GetGenericArguments().Select(GetFriendlyTypeName))}>";
         }
 
-        private static IList<PythonInterfaceLookupEntry> CreateInterfaceLookup() {
+        internal static IList<PythonInterfaceLookupEntry> CreateInterfaceLookup() {
             return new List<PythonInterfaceLookupEntry> {
                 CreateLookupEntry("profileService", typeof(IProfileService), "Profile", "Profile service injected by N.I.N.A."),
                 CreateLookupEntry("profile", typeof(IProfile), "Profile", "Shortcut to profileService.ActiveProfile."),
@@ -678,9 +705,9 @@ namespace NINA.Plugin.Python {
                 CreateLookupEntry("symbolBroker", typeof(ISymbolBroker), "Sequencer", "Sequencer symbol broker."),
                 CreateLookupEntry("symbols", "types.MappingProxyType[str, object]", null, "Sequencer Symbols", "Read-only snapshot of current N.I.N.A. symbol broker values keyed by sanitized Category_Key names, such as NINA_MoonAltitude or Image_HFR."),
                 CreateLookupEntry("symbolFunctions", "types.MappingProxyType[str, callable]", null, "Sequencer Symbols", "Read-only snapshot of current N.I.N.A. symbol broker functions keyed by sanitized Category_Key names, such as Time_Now or Math_Round."),
-                CreateLookupEntry("getSymbolProvider", "callable(name)", null, "Sequencer Symbols", "Gets an existing symbol provider owned by this plugin, or registers it when it does not exist."),
-                CreateLookupEntry("variables", "collections.abc.Mapping[str, object]", null, "Sequencer Variables", "Read-only view of in-scope Define Variable and Define Scoped Variable values keyed by N.I.N.A. variable name, such as IsObservationParam."),
-                CreateLookupEntry("setVariable", "callable(variable, value)", null, "Sequencer Variables", "Updates an in-scope Define Variable or Define Scoped Variable. Pass either the variable name string or a direct Var_name alias, for example setVariable(Var_IsObservationParam, 1)."),
+                CreateLookupEntry("getSymbolProvider", "callable(name) -> ISymbolProvider", null, "Sequencer Symbols", "Gets an existing symbol provider owned by this plugin or registers it when it does not exist."),
+                CreateLookupEntry("variables", "collections.abc.Mapping[str, object]", null, "Sequencer Variables", "Read-only live mapping of in-scope Define Variable and Define Scoped Variable values keyed by N.I.N.A. variable name, such as IsObservationParam. Constants are not included."),
+                CreateLookupEntry("setVariable", "callable(variable, value)", null, "Sequencer Variables", "Updates an executed in-scope Define Variable or Define Scoped Variable. Pass a variable name string, a direct Var_name alias or variable=Var_name."),
                 CreateLookupEntry("templateLinkResolver", typeof(ITemplateLinkResolver), "Sequencer", "Template link resolver."),
                 CreateLookupEntry("sequence", typeof(ISequenceMediator), "Sequencer", "Sequence mediator."),
                 CreateLookupEntry("previousItem", typeof(ISequenceItem), "Sequencer Check Context", "Previous sequence item passed to a Python Condition or Python Trigger check. This can be None."),
@@ -722,13 +749,13 @@ namespace NINA.Plugin.Python {
         }
 
         private static PythonInterfaceLookupEntry CreateLookupEntry(string pythonName, string dotNetType, Type lookupType, string category, string description, bool isTypeObject = false) {
-            var entry = new PythonInterfaceLookupEntry(pythonName, dotNetType, lookupType, category, description, isTypeObject);
-            entry.Members = CreateMemberLookup(entry);
-            return entry;
+            return new PythonInterfaceLookupEntry(pythonName, dotNetType, lookupType, category, description, isTypeObject);
         }
     }
 
     public class PythonInterfaceLookupEntry {
+        private IList<PythonInterfaceMemberEntry> members;
+
         public PythonInterfaceLookupEntry(string pythonName, string dotNetType, Type lookupType, string category, string description, bool isTypeObject) {
             PythonName = pythonName;
             DotNetType = dotNetType;
@@ -744,7 +771,7 @@ namespace NINA.Plugin.Python {
         public string Category { get; }
         public string Description { get; }
         public bool IsTypeObject { get; }
-        public IList<PythonInterfaceMemberEntry> Members { get; set; }
+        public IList<PythonInterfaceMemberEntry> Members => members ??= PythonScripting.CreateMemberLookup(this);
     }
 
     public class PythonInterfaceMemberEntry {
