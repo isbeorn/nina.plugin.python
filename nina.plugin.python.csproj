@@ -34,6 +34,7 @@
       <NinaPluginDeployFile Include="$(TargetDir)$(TargetName).deps.json" Condition="Exists('$(TargetDir)$(TargetName).deps.json')" />
       <NinaPluginDeployFile Include="$(TargetDir)$(TargetName).runtimeconfig.json" Condition="Exists('$(TargetDir)$(TargetName).runtimeconfig.json')" />
       <NinaPluginDeployFile Include="$(TargetDir)$(TargetFileName).config" Condition="Exists('$(TargetDir)$(TargetFileName).config')" />
+      <NinaPluginDeployFile Include="$(TargetDir)ICSharpCode.AvalonEdit.dll" Condition="Exists('$(TargetDir)ICSharpCode.AvalonEdit.dll')" />
       <NinaPluginDeployFile Include="$(TargetDir)Python.Runtime*.dll" />
     </ItemGroup>
     <MakeDir Directories="$(NinaPluginDeployDir)" />

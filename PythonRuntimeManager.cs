@@ -3,6 +3,7 @@ using Python.Runtime;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace NINA.Plugin.Python {
 
@@ -11,8 +12,10 @@ namespace NINA.Plugin.Python {
         internal const string PythonVenvEnvironmentVariable = "PYTHONNET_VENV";
 
         private static readonly object syncRoot = new object();
+        private static volatile bool isReady;
         private static bool initializedByPlugin;
         private static IntPtr allowThreadsState = IntPtr.Zero;
+        private static string pluginConfiguredPythonDll;
 
         public static bool IsInitialized => PythonEngine.IsInitialized;
 
@@ -24,12 +27,10 @@ namespace NINA.Plugin.Python {
         }
 
         public static T Execute<T>(Func<T> action) {
-            lock (syncRoot) {
-                EnsureInitialized();
+            EnsureInitialized();
 
-                using (Py.GIL()) {
-                    return action();
-                }
+            using (Py.GIL()) {
+                return action();
             }
         }
 
@@ -40,10 +41,6 @@ namespace NINA.Plugin.Python {
         }
 
         public static PythonSetupTestResult TestSetup() {
-            if (!PythonEngine.IsInitialized) {
-                ResolvePythonRuntimeConfiguration();
-            }
-
             string pythonVersion = string.Empty;
             string pythonExecutable = string.Empty;
             string pythonPrefix = string.Empty;
@@ -51,10 +48,14 @@ namespace NINA.Plugin.Python {
 
             Execute(() => {
                 using var sys = Py.Import("sys");
-                pythonVersion = sys.GetAttr("version").ToString();
-                pythonExecutable = sys.GetAttr("executable").ToString();
-                pythonPrefix = sys.GetAttr("prefix").ToString();
-                pythonBasePrefix = sys.GetAttr("base_prefix").ToString();
+                using var version = sys.GetAttr("version");
+                using var executable = sys.GetAttr("executable");
+                using var prefix = sys.GetAttr("prefix");
+                using var basePrefix = sys.GetAttr("base_prefix");
+                pythonVersion = version.ToString();
+                pythonExecutable = executable.ToString();
+                pythonPrefix = prefix.ToString();
+                pythonBasePrefix = basePrefix.ToString();
             });
 
             string virtualEnvironmentPath = string.Equals(pythonPrefix, pythonBasePrefix, StringComparison.OrdinalIgnoreCase)
@@ -70,73 +71,85 @@ namespace NINA.Plugin.Python {
                 pythonBasePrefix);
         }
 
-        public static void Shutdown() {
+        private static void EnsureInitialized() {
+            if (isReady && PythonEngine.IsInitialized) {
+                return;
+            }
+
             lock (syncRoot) {
-                if (!initializedByPlugin) {
+                if (PythonEngine.IsInitialized) {
+                    isReady = true;
                     return;
                 }
 
-                if (!PythonEngine.IsInitialized) {
-                    initializedByPlugin = false;
-                    allowThreadsState = IntPtr.Zero;
-                    return;
-                }
+                var configuration = ResolvePythonRuntimeConfiguration();
+                string previousPythonDll = Runtime.PythonDLL;
+                string previousProgramName = PythonEngine.ProgramName;
+                string previousPath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Process);
+                string previousPythonHome = Environment.GetEnvironmentVariable("PYTHONHOME", EnvironmentVariableTarget.Process);
+                string previousVirtualEnv = Environment.GetEnvironmentVariable("VIRTUAL_ENV", EnvironmentVariableTarget.Process);
+
+                ConfigurePythonRuntime(configuration);
 
                 try {
-                    if (allowThreadsState != IntPtr.Zero) {
-                        PythonEngine.EndAllowThreads(allowThreadsState);
-                        allowThreadsState = IntPtr.Zero;
+                    PythonEngine.Initialize();
+                    allowThreadsState = PythonEngine.BeginAllowThreads();
+                    initializedByPlugin = true;
+                    isReady = true;
+                    Logger.Info($"Python scripting engine initialized using {Runtime.PythonDLL}");
+                } catch (Exception ex) {
+                    Logger.Error($"Failed to initialize Python scripting engine using {Runtime.PythonDLL}", ex);
+
+                    if (PythonEngine.IsInitialized) {
+                        if (allowThreadsState != IntPtr.Zero) {
+                            PythonEngine.EndAllowThreads(allowThreadsState);
+                            allowThreadsState = IntPtr.Zero;
+                        }
+
+                        PythonEngine.Shutdown();
                     }
 
-                    PythonEngine.Shutdown();
+                    RestoreRuntimeEnvironment(previousPythonDll, previousProgramName, previousPath, previousPythonHome, previousVirtualEnv);
+                    allowThreadsState = IntPtr.Zero;
                     initializedByPlugin = false;
-                    Logger.Info("Python scripting engine shut down");
-                } catch (Exception ex) {
-                    Logger.Error("Failed to shut down Python scripting engine", ex);
+                    isReady = false;
                     throw;
                 }
             }
         }
 
-        private static void EnsureInitialized() {
-            if (PythonEngine.IsInitialized) {
-                return;
+        private static void RestoreRuntimeEnvironment(
+            string previousPythonDll,
+            string previousProgramName,
+            string previousPath,
+            string previousPythonHome,
+            string previousVirtualEnv) {
+            try {
+                Runtime.PythonDLL = previousPythonDll;
+            } catch {
             }
-
-            var configuration = ResolvePythonRuntimeConfiguration();
-            ConfigurePythonRuntime(configuration);
 
             try {
-                PythonEngine.Initialize();
-                allowThreadsState = PythonEngine.BeginAllowThreads();
-                initializedByPlugin = true;
-                Logger.Info($"Python scripting engine initialized using {Runtime.PythonDLL}");
-            } catch (Exception ex) {
-                Logger.Error($"Failed to initialize Python scripting engine using {Runtime.PythonDLL}", ex);
-
-                if (PythonEngine.IsInitialized) {
-                    if (allowThreadsState != IntPtr.Zero) {
-                        PythonEngine.EndAllowThreads(allowThreadsState);
-                        allowThreadsState = IntPtr.Zero;
-                    }
-
-                    PythonEngine.Shutdown();
-                }
-
-                allowThreadsState = IntPtr.Zero;
-                initializedByPlugin = false;
-                throw;
+                PythonEngine.ProgramName = previousProgramName;
+            } catch {
             }
+
+            pluginConfiguredPythonDll = null;
+            Environment.SetEnvironmentVariable("PATH", previousPath, EnvironmentVariableTarget.Process);
+            Environment.SetEnvironmentVariable("PYTHONHOME", previousPythonHome, EnvironmentVariableTarget.Process);
+            Environment.SetEnvironmentVariable("VIRTUAL_ENV", previousVirtualEnv, EnvironmentVariableTarget.Process);
         }
 
-        private static PythonRuntimeConfiguration ResolvePythonRuntimeConfiguration() {
+        internal static PythonRuntimeConfiguration ResolvePythonRuntimeConfiguration() {
             string virtualEnvironmentPath = ResolveVirtualEnvironmentPath();
 
             if (!string.IsNullOrWhiteSpace(virtualEnvironmentPath)) {
                 return ResolveVirtualEnvironmentConfiguration(virtualEnvironmentPath);
             }
 
-            return new PythonRuntimeConfiguration(ResolvePythonDllPath(), null, null, null);
+            string pythonDllPath = ResolvePythonDllPath();
+            PythonDiscovery.ValidatePythonDllCompatibility(pythonDllPath);
+            return new PythonRuntimeConfiguration(pythonDllPath, null, null, null);
         }
 
         private static string ResolvePythonDllPath() {
@@ -154,10 +167,10 @@ namespace NINA.Plugin.Python {
                 return null;
             }
 
-            return Path.GetFullPath(Environment.ExpandEnvironmentVariables(virtualEnvironmentPath));
+            return PythonDiscovery.NormalizePath(virtualEnvironmentPath);
         }
 
-        private static PythonRuntimeConfiguration ResolveVirtualEnvironmentConfiguration(string virtualEnvironmentPath) {
+        internal static PythonRuntimeConfiguration ResolveVirtualEnvironmentConfiguration(string virtualEnvironmentPath) {
             if (!Directory.Exists(virtualEnvironmentPath)) {
                 throw new DirectoryNotFoundException(
                     $"{PythonVenvEnvironmentVariable} points to a Python virtual environment directory that does not exist: {virtualEnvironmentPath}");
@@ -184,9 +197,19 @@ namespace NINA.Plugin.Python {
                     $"{configurationPath} does not contain a home entry pointing to the base Python installation.");
             }
 
-            configurationValues.TryGetValue("version", out string pythonVersion);
+            if (!configurationValues.TryGetValue("version", out string pythonVersion)) {
+                configurationValues.TryGetValue("version_info", out pythonVersion);
+            }
+
             var basePythonInstallation = PythonDiscovery.FromBasePythonHome(basePythonHome, pythonVersion);
-            string pythonDllPath = ResolveExplicitPythonDllPath() ?? basePythonInstallation.PythonDllPath;
+            string explicitPythonDllPath = ResolveExplicitPythonDllPath();
+            string pythonDllPath = explicitPythonDllPath ?? basePythonInstallation.PythonDllPath;
+
+            if (!string.IsNullOrWhiteSpace(explicitPythonDllPath)) {
+                ValidateVirtualEnvironmentDllCompatibility(explicitPythonDllPath, basePythonInstallation.Version, virtualEnvironmentPath);
+            }
+
+            PythonDiscovery.ValidatePythonDllCompatibility(pythonDllPath, basePythonInstallation.Version);
 
             return new PythonRuntimeConfiguration(
                 pythonDllPath,
@@ -195,20 +218,50 @@ namespace NINA.Plugin.Python {
                 basePythonInstallation.HomePath);
         }
 
-        private static string ResolveExplicitPythonDllPath() {
-            if (!string.IsNullOrWhiteSpace(Runtime.PythonDLL)) {
-                return Runtime.PythonDLL;
+        internal static void ValidateVirtualEnvironmentDllCompatibility(
+            string explicitPythonDllPath,
+            Version virtualEnvironmentVersion,
+            string virtualEnvironmentPath) {
+            Version explicitDllVersion = PythonDiscovery.TryParseDllVersion(explicitPythonDllPath);
+            if (explicitDllVersion != null
+                && virtualEnvironmentVersion != null
+                && (explicitDllVersion.Major != virtualEnvironmentVersion.Major
+                    || explicitDllVersion.Minor != virtualEnvironmentVersion.Minor)) {
+                throw new InvalidOperationException(
+                    $"{PythonDllEnvironmentVariable} points to Python {explicitDllVersion.Major}.{explicitDllVersion.Minor} ('{explicitPythonDllPath}'), which does not match {PythonVenvEnvironmentVariable} ('{virtualEnvironmentPath}', Python {virtualEnvironmentVersion.Major}.{virtualEnvironmentVersion.Minor}). Clear {PythonDllEnvironmentVariable} or point both variables to the same Python version.");
+            }
+        }
+
+        internal static string ResolveExplicitPythonDllPath() {
+            string runtimeDll = Runtime.PythonDLL;
+            if (!string.IsNullOrWhiteSpace(runtimeDll)
+                && !string.Equals(runtimeDll, pluginConfiguredPythonDll, StringComparison.OrdinalIgnoreCase)) {
+                return NormalizePythonDllPath(runtimeDll);
             }
 
             string environmentPath = Environment.GetEnvironmentVariable(PythonDllEnvironmentVariable);
             if (!string.IsNullOrWhiteSpace(environmentPath)) {
-                return environmentPath;
+                return NormalizePythonDllPath(environmentPath);
             }
 
             return null;
         }
 
-        private static Dictionary<string, string> ReadVirtualEnvironmentConfiguration(string configurationPath) {
+        private static string NormalizePythonDllPath(string pythonDllPath) {
+            string trimmed = pythonDllPath.Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(trimmed)) {
+                return null;
+            }
+
+            string expanded = Environment.ExpandEnvironmentVariables(trimmed);
+            bool hasDirectory = expanded.Contains(Path.DirectorySeparatorChar)
+                || expanded.Contains(Path.AltDirectorySeparatorChar);
+            return hasDirectory || Path.IsPathRooted(expanded)
+                ? Path.GetFullPath(expanded)
+                : expanded;
+        }
+
+        internal static Dictionary<string, string> ReadVirtualEnvironmentConfiguration(string configurationPath) {
             var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (string line in File.ReadAllLines(configurationPath)) {
@@ -229,6 +282,7 @@ namespace NINA.Plugin.Python {
 
         private static void ConfigurePythonRuntime(PythonRuntimeConfiguration configuration) {
             Runtime.PythonDLL = configuration.PythonDllPath;
+            pluginConfiguredPythonDll = configuration.PythonDllPath;
 
             if (string.IsNullOrWhiteSpace(configuration.VirtualEnvironmentPath)) {
                 return;
@@ -236,30 +290,44 @@ namespace NINA.Plugin.Python {
 
             PythonEngine.ProgramName = configuration.PythonExecutablePath;
             Environment.SetEnvironmentVariable("PYTHONHOME", null, EnvironmentVariableTarget.Process);
-            PrependPath(Path.Combine(configuration.VirtualEnvironmentPath, "Scripts"));
-            PrependPath(configuration.BasePythonHome);
-        }
-
-        private static void PrependPath(string pathToPrepend) {
-            if (string.IsNullOrWhiteSpace(pathToPrepend) || !Directory.Exists(pathToPrepend)) {
-                return;
-            }
-
-            string path = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Process) ?? string.Empty;
-            string[] pathEntries = path.Split(new[] { Path.PathSeparator }, StringSplitOptions.RemoveEmptyEntries);
-            foreach (string pathEntry in pathEntries) {
-                if (string.Equals(pathEntry.Trim(), pathToPrepend, StringComparison.OrdinalIgnoreCase)) {
-                    return;
-                }
-            }
-
+            Environment.SetEnvironmentVariable("VIRTUAL_ENV", configuration.VirtualEnvironmentPath, EnvironmentVariableTarget.Process);
             Environment.SetEnvironmentVariable(
                 "PATH",
-                string.IsNullOrWhiteSpace(path) ? pathToPrepend : pathToPrepend + Path.PathSeparator + path,
+                BuildVirtualEnvironmentPath(
+                    Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Process),
+                    Path.Combine(configuration.VirtualEnvironmentPath, "Scripts"),
+                    configuration.BasePythonHome),
                 EnvironmentVariableTarget.Process);
         }
 
-        private sealed class PythonRuntimeConfiguration {
+        internal static string BuildVirtualEnvironmentPath(string currentPath, string scriptsPath, string basePythonHome) {
+            string result = PrependPathEntry(currentPath, basePythonHome);
+            result = PrependPathEntry(result, scriptsPath);
+            return result;
+        }
+
+        internal static string PrependPathEntry(string currentPath, string pathToPrepend) {
+            if (string.IsNullOrWhiteSpace(pathToPrepend) || !Directory.Exists(pathToPrepend)) {
+                return currentPath ?? string.Empty;
+            }
+
+            string normalizedTarget = pathToPrepend.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string[] existingEntries = (currentPath ?? string.Empty)
+                .Split(new[] { Path.PathSeparator }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(entry => entry.Trim())
+                .Where(entry => !string.IsNullOrWhiteSpace(entry)
+                    && !string.Equals(
+                        entry.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        normalizedTarget,
+                        StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+
+            return existingEntries.Length == 0
+                ? pathToPrepend
+                : pathToPrepend + Path.PathSeparator + string.Join(Path.PathSeparator, existingEntries);
+        }
+
+        internal sealed class PythonRuntimeConfiguration {
             public PythonRuntimeConfiguration(
                 string pythonDllPath,
                 string virtualEnvironmentPath,

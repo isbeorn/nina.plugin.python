@@ -7,6 +7,7 @@ namespace NINA.Plugin.Python {
 
     internal static class PythonEnvironmentSetup {
         private const string PythonDownloadUrl = "https://www.python.org/downloads/windows/";
+        private const int SetupProcessTimeoutMilliseconds = 120000;
 
         public static PythonEnvironmentSetupResult SetupDefaultVirtualEnvironment() {
             var pythonInstallation = PythonDiscovery.ResolvePythonInstallation();
@@ -22,8 +23,13 @@ namespace NINA.Plugin.Python {
 
             Directory.CreateDirectory(Path.GetDirectoryName(virtualEnvironmentPath));
 
-            if (!File.Exists(Path.Combine(virtualEnvironmentPath, "pyvenv.cfg"))) {
-                RunProcess(pythonExecutablePath, "-m", "venv", virtualEnvironmentPath);
+            if (!IsHealthyVirtualEnvironment(virtualEnvironmentPath, virtualEnvironmentPythonPath)) {
+                if (Directory.Exists(virtualEnvironmentPath)) {
+                    Logger.Warning($"Recreating broken Python virtual environment at {virtualEnvironmentPath}");
+                    Directory.Delete(virtualEnvironmentPath, recursive: true);
+                }
+
+                PythonDiscovery.RunProcess(pythonExecutablePath, SetupProcessTimeoutMilliseconds, "-m", "venv", virtualEnvironmentPath);
                 createdVirtualEnvironment = true;
             }
 
@@ -33,7 +39,7 @@ namespace NINA.Plugin.Python {
                     virtualEnvironmentPythonPath);
             }
 
-            RunProcess(virtualEnvironmentPythonPath, "-m", "ensurepip", "--upgrade");
+            PythonDiscovery.RunProcess(virtualEnvironmentPythonPath, SetupProcessTimeoutMilliseconds, "-m", "ensurepip", "--upgrade");
 
             Environment.SetEnvironmentVariable(
                 PythonRuntimeManager.PythonVenvEnvironmentVariable,
@@ -61,55 +67,31 @@ namespace NINA.Plugin.Python {
             });
         }
 
+        internal static bool IsHealthyVirtualEnvironment(string virtualEnvironmentPath, string virtualEnvironmentPythonPath) {
+            string configurationPath = Path.Combine(virtualEnvironmentPath, "pyvenv.cfg");
+            if (!File.Exists(configurationPath) || !File.Exists(virtualEnvironmentPythonPath)) {
+                return false;
+            }
+
+            try {
+                var values = PythonRuntimeManager.ReadVirtualEnvironmentConfiguration(configurationPath);
+                if (!values.TryGetValue("home", out string basePythonHome) || string.IsNullOrWhiteSpace(basePythonHome)) {
+                    return false;
+                }
+
+                string normalizedHome = PythonDiscovery.NormalizePath(basePythonHome);
+                return !string.IsNullOrWhiteSpace(normalizedHome) && Directory.Exists(normalizedHome);
+            } catch {
+                return false;
+            }
+        }
+
         private static string GetDefaultVirtualEnvironmentPath() {
             return Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "NINA",
                 "PythonScripting",
                 ".venv");
-        }
-
-        private static ProcessResult RunProcess(string fileName, params string[] arguments) {
-            var startInfo = new ProcessStartInfo {
-                FileName = fileName,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
-
-            foreach (string argument in arguments) {
-                startInfo.ArgumentList.Add(argument);
-            }
-
-            using var process = Process.Start(startInfo);
-            if (process == null) {
-                throw new InvalidOperationException($"Failed to start {fileName}.");
-            }
-
-            string standardOutput = process.StandardOutput.ReadToEnd();
-            string standardError = process.StandardError.ReadToEnd();
-            if (!process.WaitForExit(120000)) {
-                process.Kill();
-                throw new TimeoutException($"{fileName} did not finish within 120 seconds.");
-            }
-
-            if (process.ExitCode != 0) {
-                throw new InvalidOperationException(
-                    $"{fileName} exited with code {process.ExitCode}.{Environment.NewLine}{standardError}{Environment.NewLine}{standardOutput}".Trim());
-            }
-
-            return new ProcessResult(standardOutput, standardError);
-        }
-
-        private sealed class ProcessResult {
-            public ProcessResult(string standardOutput, string standardError) {
-                StandardOutput = standardOutput;
-                StandardError = standardError;
-            }
-
-            public string StandardOutput { get; }
-            public string StandardError { get; }
         }
     }
 

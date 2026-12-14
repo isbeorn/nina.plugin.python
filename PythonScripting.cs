@@ -65,7 +65,7 @@ namespace NINA.Plugin.Python {
             var interfaceLookup = CreateInterfaceLookup();
             InterfaceLookup = CollectionViewSource.GetDefaultView(interfaceLookup);
             InterfaceLookup.Filter = FilterInterfaceLookup;
-            TestPythonSetupCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(TestPythonSetup);
+            TestPythonSetupCommand = new CommunityToolkit.Mvvm.Input.AsyncRelayCommand(TestPythonSetup);
             SetupPythonEnvironmentCommand = new CommunityToolkit.Mvvm.Input.AsyncRelayCommand(SetupPythonEnvironment);
             OpenPythonDownloadCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(OpenPythonDownloadPage);
         }
@@ -108,9 +108,11 @@ namespace NINA.Plugin.Python {
             return base.Teardown();
         }
 
-        private void TestPythonSetup() {
+        private async Task TestPythonSetup() {
+            PythonSetupStatus = "Testing Python setup...";
+
             try {
-                var result = PythonRuntimeManager.TestSetup();
+                var result = await Task.Run(PythonRuntimeManager.TestSetup);
                 PythonSetupStatus =
                     "Python setup test succeeded." + Environment.NewLine +
                     $"Python DLL: {result.PythonDllPath}" + Environment.NewLine +
@@ -124,7 +126,7 @@ namespace NINA.Plugin.Python {
                 PythonSetupStatus =
                     "Python setup test failed." + Environment.NewLine +
                     ex.Message + Environment.NewLine +
-                    "Verify that 64-bit Python 3 is installed, set PYTHONNET_PYDLL to the full path of the Python DLL, or set PYTHONNET_VENV to a virtual environment root directory, then restart N.I.N.A.";
+                    $"Verify that a compatible 64-bit Python 3 ({PythonDiscovery.GetSupportedVersionRangeDisplay()}) is installed, set PYTHONNET_PYDLL to the full path of the Python DLL, or set PYTHONNET_VENV to a virtual environment root directory, then restart N.I.N.A.";
             }
         }
 
