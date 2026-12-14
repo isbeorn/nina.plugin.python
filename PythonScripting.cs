@@ -16,7 +16,6 @@ using NINA.PlateSolving.Interfaces;
 using NINA.Plugin;
 using NINA.Plugin.Interfaces;
 using NINA.Plugin.Python.PythonScriptingTestCategory;
-using NINA.Plugin.Python.Properties;
 using NINA.Profile;
 using NINA.Profile.Interfaces;
 using NINA.Sequencer;
@@ -39,7 +38,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Data;
 using System.Windows.Input;
-using Settings = NINA.Plugin.Python.Properties.Settings;
 
 namespace NINA.Plugin.Python {
 

@@ -18,7 +18,6 @@ using NINA.Image.ImageAnalysis;
 using NINA.Image.Interfaces;
 using NINA.PlateSolving.Interfaces;
 using NINA.Plugin.Interfaces;
-using NINA.Plugin.Python.Properties;
 using NINA.Profile.Interfaces;
 using NINA.Sequencer;
 using NINA.Sequencer.Interfaces.Mediator;

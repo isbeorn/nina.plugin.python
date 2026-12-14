@@ -16,6 +16,7 @@
     <Description>Python Scripting within N.I.N.A.</Description>
     <Copyright>Copyright ©  2026</Copyright>
     <Platforms>AnyCPU;x64</Platforms>
+    <DefaultItemExcludes>$(DefaultItemExcludes);nina.plugin.python.tests\**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="AvalonEdit" Version="6.3.1.120" />

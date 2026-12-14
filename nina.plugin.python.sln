@@ -5,6 +5,8 @@ VisualStudioVersion = 17.14.36301.6 d17.14
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "nina.plugin.python", "nina.plugin.python.csproj", "{1644A1E3-FC9F-47C8-AD3D-360695197B3F}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "nina.plugin.python.tests", "nina.plugin.python.tests\nina.plugin.python.tests.csproj", "{7F5D6B5E-93A2-4C6B-8D9F-42E1B08E2A41}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -15,6 +17,10 @@ Global
 		{1644A1E3-FC9F-47C8-AD3D-360695197B3F}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{1644A1E3-FC9F-47C8-AD3D-360695197B3F}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{1644A1E3-FC9F-47C8-AD3D-360695197B3F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7F5D6B5E-93A2-4C6B-8D9F-42E1B08E2A41}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7F5D6B5E-93A2-4C6B-8D9F-42E1B08E2A41}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7F5D6B5E-93A2-4C6B-8D9F-42E1B08E2A41}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7F5D6B5E-93A2-4C6B-8D9F-42E1B08E2A41}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
