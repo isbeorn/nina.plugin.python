@@ -35,7 +35,7 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
 
     public static class PythonScriptSourceHelper {
         internal const long MaxPreviewFileSizeBytes = 2 * 1024 * 1024;
-        private static readonly Regex environmentVariablePattern = new Regex("%[A-Za-z_][A-Za-z0-9_()]*%", RegexOptions.Compiled);
+        private static readonly Regex environmentVariablePattern = new Regex(@"(?<=^|[\\/])%[A-Za-z_][A-Za-z0-9_()]*%", RegexOptions.Compiled);
         private static readonly char[] invalidPathChars = Path.GetInvalidPathChars();
         private static readonly char[] invalidFileNameChars = Path.GetInvalidFileNameChars();
 
@@ -194,7 +194,8 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         private static bool UsesUnsupportedPathShortcut(string scriptFilePath) {
             return scriptFilePath.StartsWith("~", StringComparison.Ordinal)
                 || scriptFilePath.StartsWith("$env:", StringComparison.OrdinalIgnoreCase)
-                || environmentVariablePattern.IsMatch(scriptFilePath);
+                || environmentVariablePattern.IsMatch(scriptFilePath)
+                || !string.Equals(Environment.ExpandEnvironmentVariables(scriptFilePath), scriptFilePath, StringComparison.Ordinal);
         }
 
         private static string ReadAllTextUtf8(string path) {

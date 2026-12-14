@@ -233,15 +233,17 @@ namespace NINA.Plugin.Python {
         }
 
         internal static string ResolveExplicitPythonDllPath() {
-            string runtimeDll = Runtime.PythonDLL;
-            if (!string.IsNullOrWhiteSpace(runtimeDll)
-                && !string.Equals(runtimeDll, pluginConfiguredPythonDll, StringComparison.OrdinalIgnoreCase)) {
-                return NormalizePythonDllPath(runtimeDll);
-            }
-
             string environmentPath = Environment.GetEnvironmentVariable(PythonDllEnvironmentVariable);
             if (!string.IsNullOrWhiteSpace(environmentPath)) {
                 return NormalizePythonDllPath(environmentPath);
+            }
+
+            if (PythonEngine.IsInitialized) {
+                string runtimeDll = Runtime.PythonDLL;
+                if (!string.IsNullOrWhiteSpace(runtimeDll)
+                    && !string.Equals(runtimeDll, pluginConfiguredPythonDll, StringComparison.OrdinalIgnoreCase)) {
+                    return NormalizePythonDllPath(runtimeDll);
+                }
             }
 
             return null;

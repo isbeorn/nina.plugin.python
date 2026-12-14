@@ -133,16 +133,18 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         }
 
         internal static string ToExpressionDefinition(PyObject value) {
-            if (value == null || value.IsNone()) {
-                throw new ArgumentException("N.I.N.A. sequencer variables cannot be set to None.");
-            }
+            using (Py.GIL()) {
+                if (value == null || value.IsNone()) {
+                    throw new ArgumentException("N.I.N.A. sequencer variables cannot be set to None.");
+                }
 
-            if (TryConvertPythonDateTime(value, out string unixSecondsDefinition)) {
-                return unixSecondsDefinition;
-            }
+                if (TryConvertPythonDateTime(value, out string unixSecondsDefinition)) {
+                    return unixSecondsDefinition;
+                }
 
-            object managedValue = value.AsManagedObject(typeof(object));
-            return ToExpressionDefinition(managedValue);
+                object managedValue = value.AsManagedObject(typeof(object));
+                return ToExpressionDefinition(managedValue);
+            }
         }
 
         internal static string ToExpressionDefinition(object managedValue) {

@@ -18,19 +18,21 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         }
 
         private static object[] ToManagedValues(PyObject arguments) {
-            if (arguments == null || arguments.IsNone()) {
-                return [];
+            using (Py.GIL()) {
+                if (arguments == null || arguments.IsNone()) {
+                    return [];
+                }
+
+                int count = checked((int)arguments.Length());
+                var values = new object[count];
+
+                for (int i = 0; i < count; i++) {
+                    using var item = arguments.GetItem(i);
+                    values[i] = ToManagedValue(item);
+                }
+
+                return values;
             }
-
-            int count = checked((int)arguments.Length());
-            var values = new object[count];
-
-            for (int i = 0; i < count; i++) {
-                using var item = arguments.GetItem(i);
-                values[i] = ToManagedValue(item);
-            }
-
-            return values;
         }
 
         private static object ToManagedValue(PyObject value) {
