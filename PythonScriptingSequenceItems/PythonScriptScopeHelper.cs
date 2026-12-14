@@ -2,6 +2,7 @@ using NINA.Sequencer.Logic;
 using NINA.Sequencer.Container;
 using NINA.Sequencer.SequenceItem.Expressions;
 using Python.Runtime;
+using System;
 using System.Collections.Generic;
 
 namespace NINA.Plugin.Python.PythonScriptingTestCategory {
@@ -22,16 +23,39 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
             "symbolFunctions",
             "variables",
             "setVariable",
-            "getSymbolProvider"
+            "getSymbolProvider",
+            SymbolSnapshotVariableName,
+            "__nina_symbol_function_values",
+            "__nina_sequence_variable_direct_values"
         };
 
+        public static void SetScopeValue(PyModule scope, string name, object value) {
+            if (value == null) {
+                scope.Set(name, Runtime.None);
+                return;
+            }
+
+            using var pyValue = value.ToPython();
+            scope.Set(name, pyValue);
+        }
+
         public static void RegisterSymbolSnapshot(PyModule scope, ISymbolBroker symbolBroker) {
+            if (scope == null) {
+                throw new ArgumentNullException(nameof(scope));
+            }
+
+            if (symbolBroker == null) {
+                throw new ArgumentNullException(nameof(symbolBroker));
+            }
+
             using var symbolValues = new PyDict();
             var symbolVariableNames = new HashSet<string>();
 
             foreach (var symbol in symbolBroker.GetSymbols()) {
                 string variableName = ToSymbolVariableName(symbol);
-                if (reservedVariableNames.Contains(variableName) || !symbolVariableNames.Add(variableName)) {
+                if (reservedVariableNames.Contains(variableName)
+                    || scope.Contains(variableName)
+                    || !symbolVariableNames.Add(variableName)) {
                     continue;
                 }
 
@@ -59,7 +83,9 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                 using var name = functionName.ToPython();
                 functionNames.Append(name);
 
-                if (reservedVariableNames.Contains(functionName) || symbolVariableNames.Contains(functionName)) {
+                if (reservedVariableNames.Contains(functionName)
+                    || scope.Contains(functionName)
+                    || symbolVariableNames.Contains(functionName)) {
                     continue;
                 }
 

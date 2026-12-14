@@ -483,72 +483,73 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                 using var scope = Py.CreateScope();
 
                 // Register all plugin injected services and mediators to the Python scope
-                scope.Set("profileService", this.profileService.ToPython());
-                scope.Set("profile", this.profileService.ActiveProfile.ToPython());
-                scope.Set("camera", this.cameraMediator.ToPython());
-                scope.Set("telescope", this.telescopeMediator.ToPython());
-                scope.Set("focuser", this.focuserMediator.ToPython());
-                scope.Set("filterWheel", this.filterWheelMediator.ToPython());
-                scope.Set("guider", this.guiderMediator.ToPython());
-                scope.Set("rotator", this.rotatorMediator.ToPython());
-                scope.Set("flatDevice", this.flatDeviceMediator.ToPython());
-                scope.Set("weatherData", this.weatherDataMediator.ToPython());
-                scope.Set("imaging", this.imagingMediator.ToPython());
-                scope.Set("applicationStatusMediator", this.applicationStatusMediator.ToPython());
-                scope.Set("nighttimeCalculator", this.nighttimeCalculator.ToPython());
-                scope.Set("planetariumFactory", this.planetariumFactory.ToPython());
-                scope.Set("imageHistoryVM", this.imageHistoryVM.ToPython());
-                scope.Set("deepSkyObjectSearchVM", this.deepSkyObjectSearchVM.ToPython());
-                scope.Set("dome", this.domeMediator.ToPython());
-                scope.Set("imageSave", this.imageSaveMediator.ToPython());
-                scope.Set("switch", this.switchMediator.ToPython());
-                scope.Set("safetyMonitor", this.safetyMonitorMediator.ToPython());
-                scope.Set("resourceDictionary", this.resourceDictionary.ToPython());
-                scope.Set("application", this.applicationMediator.ToPython());
-                scope.Set("framingAssistantVM", this.framingAssistantVM.ToPython());
-                scope.Set("plateSolverFactory", this.plateSolverFactory.ToPython());
-                scope.Set("windowServiceFactory", this.windowServiceFactory.ToPython());
-                scope.Set("domeFollower", this.domeFollower.ToPython());
-                scope.Set("starDetectionSelector", this.starDetectionSelector.ToPython());
-                scope.Set("starAnnotatorSelector", this.starAnnotatorSelector.ToPython());
-                scope.Set("imageDataFactory", this.imageDataFactory.ToPython());
-                scope.Set("meridianFlipVMFactory", this.meridianFlipVMFactory.ToPython());
-                scope.Set("autoFocusVMFactory", this.autoFocusVMFactory.ToPython());
-                scope.Set("imageControlVM", this.imageControlVM.ToPython());
-                scope.Set("imageStatisticsVM", this.imageStatisticsVM.ToPython());
-                scope.Set("domeSynchronization", this.domeSynchronization.ToPython());
-                scope.Set("sequence", this.sequenceMediator.ToPython());
-                scope.Set("optionsVM", this.optionsVM.ToPython());
-                scope.Set("exposureDataFactory", this.exposureDataFactory.ToPython());
-                scope.Set("twilightCalculator", this.twilightCalculator.ToPython());
-                scope.Set("messageBroker", this.messageBroker.ToPython());
-                scope.Set("symbolBroker", this.symbolBroker.ToPython());
-                scope.Set("templateLinkResolver", this.templateLinkResolver.ToPython());
-                PythonScriptScopeHelper.RegisterSymbolSnapshot(scope, this.symbolBroker);
-                PythonScriptScopeHelper.RegisterSequenceVariableSnapshot(scope, Parent);
+                PythonScriptScopeHelper.SetScopeValue(scope, "profileService", this.profileService);
+                PythonScriptScopeHelper.SetScopeValue(scope, "profile", this.profileService?.ActiveProfile);
+                PythonScriptScopeHelper.SetScopeValue(scope, "camera", this.cameraMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "telescope", this.telescopeMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "focuser", this.focuserMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "filterWheel", this.filterWheelMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "guider", this.guiderMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "rotator", this.rotatorMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "flatDevice", this.flatDeviceMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "weatherData", this.weatherDataMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "imaging", this.imagingMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "applicationStatusMediator", this.applicationStatusMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "nighttimeCalculator", this.nighttimeCalculator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "planetariumFactory", this.planetariumFactory);
+                PythonScriptScopeHelper.SetScopeValue(scope, "imageHistoryVM", this.imageHistoryVM);
+                PythonScriptScopeHelper.SetScopeValue(scope, "deepSkyObjectSearchVM", this.deepSkyObjectSearchVM);
+                PythonScriptScopeHelper.SetScopeValue(scope, "dome", this.domeMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "imageSave", this.imageSaveMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "switch", this.switchMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "safetyMonitor", this.safetyMonitorMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "resourceDictionary", this.resourceDictionary);
+                PythonScriptScopeHelper.SetScopeValue(scope, "application", this.applicationMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "framingAssistantVM", this.framingAssistantVM);
+                PythonScriptScopeHelper.SetScopeValue(scope, "plateSolverFactory", this.plateSolverFactory);
+                PythonScriptScopeHelper.SetScopeValue(scope, "windowServiceFactory", this.windowServiceFactory);
+                PythonScriptScopeHelper.SetScopeValue(scope, "domeFollower", this.domeFollower);
+                PythonScriptScopeHelper.SetScopeValue(scope, "starDetectionSelector", this.starDetectionSelector);
+                PythonScriptScopeHelper.SetScopeValue(scope, "starAnnotatorSelector", this.starAnnotatorSelector);
+                PythonScriptScopeHelper.SetScopeValue(scope, "imageDataFactory", this.imageDataFactory);
+                PythonScriptScopeHelper.SetScopeValue(scope, "meridianFlipVMFactory", this.meridianFlipVMFactory);
+                PythonScriptScopeHelper.SetScopeValue(scope, "autoFocusVMFactory", this.autoFocusVMFactory);
+                PythonScriptScopeHelper.SetScopeValue(scope, "imageControlVM", this.imageControlVM);
+                PythonScriptScopeHelper.SetScopeValue(scope, "imageStatisticsVM", this.imageStatisticsVM);
+                PythonScriptScopeHelper.SetScopeValue(scope, "domeSynchronization", this.domeSynchronization);
+                PythonScriptScopeHelper.SetScopeValue(scope, "sequence", this.sequenceMediator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "optionsVM", this.optionsVM);
+                PythonScriptScopeHelper.SetScopeValue(scope, "exposureDataFactory", this.exposureDataFactory);
+                PythonScriptScopeHelper.SetScopeValue(scope, "twilightCalculator", this.twilightCalculator);
+                PythonScriptScopeHelper.SetScopeValue(scope, "messageBroker", this.messageBroker);
+                PythonScriptScopeHelper.SetScopeValue(scope, "symbolBroker", this.symbolBroker);
+                PythonScriptScopeHelper.SetScopeValue(scope, "templateLinkResolver", this.templateLinkResolver);
 
                 // Register trigger context
-                scope.Set("phase", phase.ToPython());
-                scope.Set("previousItem", ToPythonOrNone(previousItem));
-                scope.Set("nextItem", ToPythonOrNone(nextItem));
-                scope.Set("parent", ToPythonOrNone(Parent));
-                scope.Set("trigger", this.ToPython());
-                scope.Set("triggerRunner", TriggerRunner.ToPython());
-                scope.Set("state", state.ToPython());
+                PythonScriptScopeHelper.SetScopeValue(scope, "phase", phase);
+                PythonScriptScopeHelper.SetScopeValue(scope, "previousItem", previousItem);
+                PythonScriptScopeHelper.SetScopeValue(scope, "nextItem", nextItem);
+                PythonScriptScopeHelper.SetScopeValue(scope, "parent", Parent);
+                PythonScriptScopeHelper.SetScopeValue(scope, "trigger", this);
+                PythonScriptScopeHelper.SetScopeValue(scope, "triggerRunner", TriggerRunner);
+                PythonScriptScopeHelper.SetScopeValue(scope, "state", state);
 
                 // Register basic types to call methods
-                scope.Set("TimeSpan", typeof(TimeSpan).ToPython());
-                scope.Set("Guid", typeof(Guid).ToPython());
-                scope.Set("CaptureSequence", typeof(CaptureSequence).ToPython());
-                scope.Set("Coordinates", typeof(Coordinates).ToPython());
-                scope.Set("TopocentricCoordinates", typeof(TopocentricCoordinates).ToPython());
-                scope.Set("SiderealShiftTrackingRate", typeof(SiderealShiftTrackingRate).ToPython());
-                scope.Set("FilterInfo", typeof(FilterInfo).ToPython());
-                scope.Set("PrepareImageParameters", typeof(PrepareImageParameters).ToPython());
+                PythonScriptScopeHelper.SetScopeValue(scope, "TimeSpan", typeof(TimeSpan));
+                PythonScriptScopeHelper.SetScopeValue(scope, "Guid", typeof(Guid));
+                PythonScriptScopeHelper.SetScopeValue(scope, "CaptureSequence", typeof(CaptureSequence));
+                PythonScriptScopeHelper.SetScopeValue(scope, "Coordinates", typeof(Coordinates));
+                PythonScriptScopeHelper.SetScopeValue(scope, "TopocentricCoordinates", typeof(TopocentricCoordinates));
+                PythonScriptScopeHelper.SetScopeValue(scope, "SiderealShiftTrackingRate", typeof(SiderealShiftTrackingRate));
+                PythonScriptScopeHelper.SetScopeValue(scope, "FilterInfo", typeof(FilterInfo));
+                PythonScriptScopeHelper.SetScopeValue(scope, "PrepareImageParameters", typeof(PrepareImageParameters));
 
                 if (scriptToExecute.FilePath != null) {
-                    scope.Set("__file__", scriptToExecute.FilePath.ToPython());
+                    PythonScriptScopeHelper.SetScopeValue(scope, "__file__", scriptToExecute.FilePath);
                 }
+
+                PythonScriptScopeHelper.RegisterSymbolSnapshot(scope, this.symbolBroker);
+                PythonScriptScopeHelper.RegisterSequenceVariableSnapshot(scope, Parent);
 
                 PythonScriptExecutor.Execute(scope, scriptToExecute, executionLineReporter.Report);
 
@@ -582,10 +583,6 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
             };
 
             return container.AddMetaData(resourceDictionary) as SequentialContainer ?? container;
-        }
-
-        private static object ToPythonOrNone(object value) {
-            return value == null ? null : value.ToPython();
         }
 
         private void ClearScriptPreview() {

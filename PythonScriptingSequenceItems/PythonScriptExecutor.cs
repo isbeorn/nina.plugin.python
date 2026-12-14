@@ -7,222 +7,280 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         private const string InlineScriptFileName = "<nina-python-script>";
 
         private const string WrappedExecScript = """
-            import ast
-            import sys
-            from types import MappingProxyType
+            def __nina_run(__nina_globals):
+                import ast
+                from collections.abc import Mapping
+                import sys
+                from types import MappingProxyType
 
-            __nina_previous_trace = sys.gettrace()
-            __nina_trace_callback = globals().get("__nina_trace_line")
-            __nina_symbol_values = globals().get("__nina_symbols_snapshot", {})
-            _nina_sequence_variable_store = globals().get("__nina_sequence_variable_store")
-            _nina_sequence_variable_direct_names = globals().get("__nina_sequence_variable_direct_names", {})
-            _nina_script_filename = __nina_script_filename
-            _nina_symbol_names = frozenset(globals().get("__nina_symbol_variable_names", ()))
-            _nina_symbol_function_names = frozenset(globals().get("__nina_symbol_function_names", ()))
-            _nina_symbol_function_variable_names = frozenset(globals().get("__nina_symbol_function_variable_names", ()))
-            _nina_sequence_variable_names = frozenset(globals().get("__nina_sequence_variable_names", ()))
-            _nina_protected_helper_names = ("symbols", "symbolFunctions", "variables", "setVariable", "getSymbolProvider")
-            symbols = MappingProxyType(__nina_symbol_values)
+                _settrace = sys.settrace
+                _previous_trace = sys.gettrace()
+                _trace_callback = __nina_globals.pop("__nina_trace_line", None)
+                _script_source = __nina_globals.pop("__nina_script_source")
+                _script_filename = __nina_globals.pop("__nina_script_filename")
+                _symbol_values = __nina_globals.get("__nina_symbols_snapshot", {})
+                _sequence_variable_store = __nina_globals.pop("__nina_sequence_variable_store")
+                _sequence_variable_direct_names = __nina_globals.pop("__nina_sequence_variable_direct_names", {})
+                _symbol_function_invoker = __nina_globals.pop("__nina_symbol_function_invoker")
+                _symbol_provider_helper = __nina_globals.pop("__nina_symbol_provider_helper")
+                _symbol_names = frozenset(__nina_globals.pop("__nina_symbol_variable_names", ()))
+                _symbol_function_names = frozenset(__nina_globals.pop("__nina_symbol_function_names", ()))
+                _symbol_function_variable_names = frozenset(__nina_globals.pop("__nina_symbol_function_variable_names", ()))
+                _sequence_variable_names = frozenset(__nina_globals.pop("__nina_sequence_variable_names", ()))
+                _protected_helper_names = frozenset((
+                    "symbols",
+                    "symbolFunctions",
+                    "variables",
+                    "setVariable",
+                    "getSymbolProvider",
+                    "__nina_symbols_snapshot",
+                    "__nina_symbol_function_values",
+                    "__nina_sequence_variable_direct_values"
+                ))
 
-            class _nina_sequence_variables:
-                def __contains__(self, name):
-                    return _nina_sequence_variable_store.Contains(name)
+                class _nina_sequence_variables(Mapping):
+                    def __contains__(self, name):
+                        if not isinstance(name, str):
+                            return False
 
-                def __getitem__(self, name):
-                    return _nina_sequence_variable_store.Get(name)
+                        return _sequence_variable_store.Contains(name)
 
-                def __iter__(self):
-                    return iter(self.keys())
+                    def __getitem__(self, name):
+                        if not isinstance(name, str) or not _sequence_variable_store.Contains(name):
+                            raise KeyError(name)
 
-                def __len__(self):
-                    return len(self.keys())
+                        return _sequence_variable_store.Get(name)
 
-                def get(self, name, default=None):
-                    if name in self:
-                        return self[name]
+                    def __iter__(self):
+                        return iter(_sequence_variable_store.Keys())
 
-                    return default
+                    def __len__(self):
+                        return len(_sequence_variable_store.Keys())
 
-                def items(self):
-                    return tuple((name, self[name]) for name in self.keys())
+                    def __repr__(self):
+                        return repr(dict(self.items()))
 
-                def keys(self):
-                    return tuple(_nina_sequence_variable_store.Keys())
+                variables = _nina_sequence_variables()
 
-                def values(self):
-                    return tuple(self[name] for name in self.keys())
+                class _nina_sequence_variable_aliases:
+                    def __getitem__(self, alias):
+                        return variables[_sequence_variable_direct_names[alias]]
 
-            variables = _nina_sequence_variables()
+                def setVariable(variable, value):
+                    _sequence_variable_store.Set(variable, value)
 
-            class _nina_sequence_variable_aliases:
-                def __getitem__(self, alias):
-                    return variables[_nina_sequence_variable_direct_names[alias]]
+                def getSymbolProvider(name):
+                    return _symbol_provider_helper.GetOrCreate(name)
 
-            __nina_sequence_variable_direct_values = _nina_sequence_variable_aliases()
+                def _make_symbol_function(name):
+                    def _nina_symbol_function(*args):
+                        return _symbol_function_invoker.Invoke(name, args)
 
-            def setVariable(variable, value):
-                _nina_sequence_variable_store.Set(variable, value)
+                    return _nina_symbol_function
 
-            def getSymbolProvider(name):
-                return __nina_symbol_provider_helper.GetOrCreate(name)
+                _symbol_function_values = {
+                    name: _make_symbol_function(name)
+                    for name in _symbol_function_names
+                }
 
-            def _nina_make_symbol_function(name):
-                def _nina_symbol_function(*args):
-                    return __nina_symbol_function_invoker.Invoke(name, args)
+                __nina_globals["symbols"] = MappingProxyType(_symbol_values)
+                __nina_globals["variables"] = variables
+                __nina_globals["__nina_sequence_variable_direct_values"] = _nina_sequence_variable_aliases()
+                __nina_globals["setVariable"] = setVariable
+                __nina_globals["getSymbolProvider"] = getSymbolProvider
+                __nina_globals["__nina_symbol_function_values"] = _symbol_function_values
+                __nina_globals["symbolFunctions"] = MappingProxyType(_symbol_function_values)
 
-                return _nina_symbol_function
+                class _nina_symbol_name_guard(ast.NodeTransformer):
+                    def _reject(self, name, node):
+                        raise SyntaxError(
+                            f"{name} is a protected N.I.N.A. injected value or function.",
+                            (_script_filename, getattr(node, "lineno", 1), getattr(node, "col_offset", 0) + 1, ""))
 
-            __nina_symbol_function_values = {
-                name: _nina_make_symbol_function(name)
-                for name in _nina_symbol_function_names
-            }
-            symbolFunctions = MappingProxyType(__nina_symbol_function_values)
+                    def _is_read_only_name(self, name):
+                        return (
+                            name in _symbol_names
+                            or name in _symbol_function_variable_names
+                            or name in _sequence_variable_names
+                            or name in _protected_helper_names
+                        )
 
-            class __nina_symbol_name_guard(ast.NodeTransformer):
-                def _nina_reject(self, name, node):
-                    raise SyntaxError(
-                        f"{name} is a protected N.I.N.A. injected value or function.",
-                        (_nina_script_filename, getattr(node, "lineno", 1), getattr(node, "col_offset", 0) + 1, ""))
+                    def visit_Name(self, node):
+                        if node.id in _symbol_names:
+                            if isinstance(node.ctx, ast.Load):
+                                return ast.copy_location(
+                                    ast.Subscript(
+                                        value=ast.Name(id="__nina_symbols_snapshot", ctx=ast.Load()),
+                                        slice=ast.Constant(value=node.id),
+                                        ctx=node.ctx),
+                                    node)
 
-                def _nina_is_read_only_name(self, name):
-                    return name in _nina_symbol_names or name in _nina_symbol_function_variable_names or name in _nina_sequence_variable_names or name in _nina_protected_helper_names
+                            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                                self._reject(node.id, node)
 
-                def visit_Name(self, node):
-                    if node.id in _nina_symbol_names:
-                        if isinstance(node.ctx, ast.Load):
-                            return ast.copy_location(
-                                ast.Subscript(
-                                    value=ast.Name(id="__nina_symbols_snapshot", ctx=ast.Load()),
-                                    slice=ast.Constant(value=node.id),
-                                    ctx=node.ctx),
-                                node)
+                        if node.id in _symbol_function_variable_names:
+                            if isinstance(node.ctx, ast.Load):
+                                return ast.copy_location(
+                                    ast.Subscript(
+                                        value=ast.Name(id="__nina_symbol_function_values", ctx=ast.Load()),
+                                        slice=ast.Constant(value=node.id),
+                                        ctx=node.ctx),
+                                    node)
 
-                        if isinstance(node.ctx, (ast.Store, ast.Del)):
-                            self._nina_reject(node.id, node)
+                            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                                self._reject(node.id, node)
 
-                    if node.id in _nina_symbol_function_variable_names:
-                        if isinstance(node.ctx, ast.Load):
-                            return ast.copy_location(
-                                ast.Subscript(
-                                    value=ast.Name(id="__nina_symbol_function_values", ctx=ast.Load()),
-                                    slice=ast.Constant(value=node.id),
-                                    ctx=node.ctx),
-                                node)
+                        if node.id in _sequence_variable_names:
+                            if isinstance(node.ctx, ast.Load):
+                                return ast.copy_location(
+                                    ast.Subscript(
+                                        value=ast.Name(id="__nina_sequence_variable_direct_values", ctx=ast.Load()),
+                                        slice=ast.Constant(value=node.id),
+                                        ctx=node.ctx),
+                                    node)
 
-                        if isinstance(node.ctx, (ast.Store, ast.Del)):
-                            self._nina_reject(node.id, node)
+                            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                                self._reject(node.id, node)
 
-                    if node.id in _nina_sequence_variable_names:
-                        if isinstance(node.ctx, ast.Load):
-                            return ast.copy_location(
-                                ast.Subscript(
-                                    value=ast.Name(id="__nina_sequence_variable_direct_values", ctx=ast.Load()),
-                                    slice=ast.Constant(value=node.id),
-                                    ctx=node.ctx),
-                                node)
+                        if node.id in _protected_helper_names and isinstance(node.ctx, (ast.Store, ast.Del)):
+                            self._reject(node.id, node)
 
-                        if isinstance(node.ctx, (ast.Store, ast.Del)):
-                            self._nina_reject(node.id, node)
+                        return node
 
-                    if node.id in _nina_protected_helper_names and isinstance(node.ctx, (ast.Store, ast.Del)):
-                        self._nina_reject(node.id, node)
+                    def visit_Call(self, node):
+                        is_set_variable_call = isinstance(node.func, ast.Name) and node.func.id == "setVariable"
+                        if is_set_variable_call:
+                            if node.args and isinstance(node.args[0], ast.Name) and node.args[0].id in _sequence_variable_names:
+                                direct_name = node.args[0].id
+                                node.args[0] = ast.copy_location(
+                                    ast.Constant(value=_sequence_variable_direct_names[direct_name]),
+                                    node.args[0])
+                            else:
+                                for keyword in node.keywords:
+                                    if keyword.arg == "variable" and isinstance(keyword.value, ast.Name) and keyword.value.id in _sequence_variable_names:
+                                        direct_name = keyword.value.id
+                                        keyword.value = ast.copy_location(
+                                            ast.Constant(value=_sequence_variable_direct_names[direct_name]),
+                                            keyword.value)
 
-                    return node
+                        self.generic_visit(node)
+                        return node
 
-                def visit_Call(self, node):
-                    is_set_variable_call = isinstance(node.func, ast.Name) and node.func.id == "setVariable"
-                    if is_set_variable_call and node.args and isinstance(node.args[0], ast.Name) and node.args[0].id in _nina_sequence_variable_names:
-                        direct_name = node.args[0].id
-                        node.args[0] = ast.copy_location(
-                            ast.Constant(value=_nina_sequence_variable_direct_names[direct_name]),
-                            node.args[0])
+                    def visit_Global(self, node):
+                        for name in node.names:
+                            if self._is_read_only_name(name):
+                                self._reject(name, node)
 
-                    self.generic_visit(node)
-                    return node
+                        return node
 
-                def visit_Global(self, node):
-                    for name in node.names:
-                        if self._nina_is_read_only_name(name):
-                            self._nina_reject(name, node)
+                    def visit_Nonlocal(self, node):
+                        for name in node.names:
+                            if self._is_read_only_name(name):
+                                self._reject(name, node)
 
-                    return node
+                        return node
 
-                def visit_Nonlocal(self, node):
-                    for name in node.names:
-                        if self._nina_is_read_only_name(name):
-                            self._nina_reject(name, node)
+                    def visit_FunctionDef(self, node):
+                        self._reject_binding_name(node.name, node)
+                        self.generic_visit(node)
+                        return node
 
-                    return node
+                    def visit_AsyncFunctionDef(self, node):
+                        self._reject_binding_name(node.name, node)
+                        self.generic_visit(node)
+                        return node
 
-                def visit_FunctionDef(self, node):
-                    self._nina_reject_binding_name(node.name, node)
-                    self.generic_visit(node)
-                    return node
+                    def visit_ClassDef(self, node):
+                        self._reject_binding_name(node.name, node)
+                        self.generic_visit(node)
+                        return node
 
-                def visit_AsyncFunctionDef(self, node):
-                    self._nina_reject_binding_name(node.name, node)
-                    self.generic_visit(node)
-                    return node
+                    def visit_Import(self, node):
+                        for alias in node.names:
+                            name = alias.asname or alias.name.split(".", 1)[0]
+                            self._reject_binding_name(name, node)
 
-                def visit_ClassDef(self, node):
-                    self._nina_reject_binding_name(node.name, node)
-                    self.generic_visit(node)
-                    return node
+                        return node
 
-                def visit_Import(self, node):
-                    for alias in node.names:
-                        name = alias.asname or alias.name.split(".", 1)[0]
-                        self._nina_reject_binding_name(name, node)
+                    def visit_ImportFrom(self, node):
+                        for alias in node.names:
+                            name = alias.asname or alias.name
+                            self._reject_binding_name(name, node)
 
-                    return node
+                        return node
 
-                def visit_ImportFrom(self, node):
-                    for alias in node.names:
-                        name = alias.asname or alias.name
-                        self._nina_reject_binding_name(name, node)
+                    def visit_ExceptHandler(self, node):
+                        if node.name is not None:
+                            self._reject_binding_name(node.name, node)
 
-                    return node
+                        self.generic_visit(node)
+                        return node
 
-                def visit_ExceptHandler(self, node):
-                    if node.name is not None:
-                        self._nina_reject_binding_name(node.name, node)
+                    def visit_arg(self, node):
+                        self._reject_binding_name(node.arg, node)
+                        return node
 
-                    self.generic_visit(node)
-                    return node
+                    def visit_MatchAs(self, node):
+                        if node.name is not None:
+                            self._reject_binding_name(node.name, node)
 
-                def visit_arg(self, node):
-                    self._nina_reject_binding_name(node.arg, node)
-                    return node
+                        self.generic_visit(node)
+                        return node
 
-                def _nina_reject_binding_name(self, name, node):
-                    if self._nina_is_read_only_name(name):
-                        self._nina_reject(name, node)
+                    def visit_MatchStar(self, node):
+                        if node.name is not None:
+                            self._reject_binding_name(node.name, node)
 
-            def __nina_trace(frame, event, arg):
-                if frame.f_code.co_filename != __nina_script_filename:
-                    return None
+                        return node
 
-                if event == "line":
+                    def visit_MatchMapping(self, node):
+                        if node.rest is not None:
+                            self._reject_binding_name(node.rest, node)
+
+                        self.generic_visit(node)
+                        return node
+
+                    def _reject_binding_name(self, name, node):
+                        if self._is_read_only_name(name):
+                            self._reject(name, node)
+
+                _last_traced_line = 0
+
+                def _nina_trace(frame, event, arg):
+                    nonlocal _last_traced_line
+                    if frame.f_code.co_filename != _script_filename:
+                        return None
+
+                    if event == "line":
+                        lineno = frame.f_lineno
+                        if lineno != _last_traced_line:
+                            _last_traced_line = lineno
+                            try:
+                                _trace_callback(lineno)
+                            except Exception:
+                                pass
+
+                    return _nina_trace
+
+                _tree = ast.parse(_script_source, _script_filename, "exec")
+                _tree = _nina_symbol_name_guard().visit(_tree)
+                ast.fix_missing_locations(_tree)
+                _code = compile(_tree, _script_filename, "exec")
+
+                if _trace_callback is None:
+                    exec(_code, __nina_globals, __nina_globals)
+                else:
                     try:
-                        __nina_trace_callback(frame.f_lineno)
-                    except Exception:
-                        pass
+                        _settrace(_nina_trace)
+                        exec(_code, __nina_globals, __nina_globals)
+                    finally:
+                        _settrace(_previous_trace)
 
-                return __nina_trace
-
-            __nina_tree = ast.parse(__nina_script_source, __nina_script_filename, "exec")
-            __nina_tree = __nina_symbol_name_guard().visit(__nina_tree)
-            ast.fix_missing_locations(__nina_tree)
-            __nina_code = compile(__nina_tree, __nina_script_filename, "exec")
-
-            if __nina_trace_callback is None:
-                exec(__nina_code, globals(), locals())
-            else:
-                try:
-                    sys.settrace(__nina_trace)
-                    exec(__nina_code, globals(), locals())
-                finally:
-                    sys.settrace(__nina_previous_trace)
+            __nina_runner = globals().pop("__nina_run")
+            try:
+                __nina_runner(globals())
+            finally:
+                globals().pop("__nina_runner", None)
             """;
 
         public static void Execute(PyModule scope, PythonScriptExecutionSource scriptToExecute, Action<int> reportLine) {
@@ -234,11 +292,11 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                 throw new ArgumentNullException(nameof(scriptToExecute));
             }
 
-            scope.Set("__nina_script_source", scriptToExecute.Script.ToPython());
-            scope.Set("__nina_script_filename", ResolveScriptFileName(scriptToExecute).ToPython());
+            PythonScriptScopeHelper.SetScopeValue(scope, "__nina_script_source", scriptToExecute.Script);
+            PythonScriptScopeHelper.SetScopeValue(scope, "__nina_script_filename", ResolveScriptFileName(scriptToExecute));
 
             if (reportLine != null) {
-                scope.Set("__nina_trace_line", reportLine.ToPython());
+                PythonScriptScopeHelper.SetScopeValue(scope, "__nina_trace_line", reportLine);
             }
 
             scope.Exec(WrappedExecScript);

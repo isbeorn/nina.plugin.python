@@ -50,13 +50,16 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                 throw new SequenceEntityFailedException($"N.I.N.A. sequencer variable '{name}' does not have an expression.");
             }
 
-            string oldDefinition = variable.Expr?.Definition;
+            string oldDefinition = variable.Expr.Definition;
             string newDefinition = ToExpressionDefinition(value);
             variable.Expr.Error = null;
             variable.Expr.Definition = newDefinition;
             variable.Expr.Evaluate();
 
             if (variable.Expr.Error != null && !Expression.JustWarnings(variable.Expr.Error)) {
+                variable.Expr.Error = null;
+                variable.Expr.Definition = oldDefinition;
+                variable.Expr.Evaluate();
                 throw new SequenceEntityFailedException($"The value '{newDefinition}' was invalid for N.I.N.A. sequencer variable '{name}'.");
             }
 
@@ -66,31 +69,36 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
 
         internal IEnumerable<Variable> GetVariablesInScope() {
             var variables = new Dictionary<string, Variable>();
+            var shadowedIdentifiers = new HashSet<string>();
 
             ISequenceContainer current = context;
             while (current != null) {
-                AddSequenceVariables(current, variables);
+                AddSequenceVariables(current, variables, shadowedIdentifiers);
                 current = current.Parent;
             }
 
-            AddSequenceVariables(UserSymbol.GlobalSymbols, variables);
+            AddSequenceVariables(UserSymbol.GlobalSymbols, variables, shadowedIdentifiers);
             return variables.Values;
         }
 
-        private static void AddSequenceVariables(ISequenceContainer context, IDictionary<string, Variable> variables) {
-            if (context == null || !UserSymbol.SymbolCache.TryGetValue(context, out var symbols)) {
+        private static void AddSequenceVariables(
+            ISequenceContainer scopeContainer,
+            IDictionary<string, Variable> variables,
+            ISet<string> shadowedIdentifiers) {
+            if (scopeContainer == null || !UserSymbol.SymbolCache.TryGetValue(scopeContainer, out var symbols)) {
                 return;
             }
 
             foreach (var symbol in symbols.Values) {
-                if (symbol is not Variable variable
-                    || string.IsNullOrWhiteSpace(variable.Identifier)
-                    || variables.ContainsKey(variable.Identifier)
-                    || !UserSymbol.IsAttachedToRoot(variable)) {
+                if (string.IsNullOrWhiteSpace(symbol?.Identifier)
+                    || !UserSymbol.IsAttachedToRoot(symbol)
+                    || !shadowedIdentifiers.Add(symbol.Identifier)) {
                     continue;
                 }
 
-                variables.Add(variable.Identifier, variable);
+                if (symbol is Variable variable) {
+                    variables.Add(variable.Identifier, variable);
+                }
             }
         }
 
@@ -124,13 +132,23 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                 : variable.Expr.Value;
         }
 
-        private static string ToExpressionDefinition(PyObject value) {
-            object managedValue = value == null || value.IsNone()
-                ? null
-                : value.AsManagedObject(typeof(object));
+        internal static string ToExpressionDefinition(PyObject value) {
+            if (value == null || value.IsNone()) {
+                throw new ArgumentException("N.I.N.A. sequencer variables cannot be set to None.");
+            }
 
+            if (TryConvertPythonDateTime(value, out string unixSecondsDefinition)) {
+                return unixSecondsDefinition;
+            }
+
+            object managedValue = value.AsManagedObject(typeof(object));
+            return ToExpressionDefinition(managedValue);
+        }
+
+        internal static string ToExpressionDefinition(object managedValue) {
             return managedValue switch {
                 null => throw new ArgumentException("N.I.N.A. sequencer variables cannot be set to None."),
+                DBNull => throw new ArgumentException("N.I.N.A. sequencer variables cannot be set to DBNull."),
                 bool boolValue => boolValue ? "1" : "0",
                 string stringValue => QuoteString(stringValue),
                 char charValue => QuoteString(charValue.ToString()),
@@ -139,6 +157,29 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
                 IConvertible convertible => ConvertConvertible(convertible),
                 _ => throw new ArgumentException($"Unsupported N.I.N.A. sequencer variable value type: {managedValue.GetType().Name}")
             };
+        }
+
+        private static bool TryConvertPythonDateTime(PyObject value, out string unixSecondsDefinition) {
+            unixSecondsDefinition = null;
+
+            using var datetimeModule = Py.Import("datetime");
+            using var datetimeType = datetimeModule.GetAttr("datetime");
+            using var builtins = Py.Import("builtins");
+            using var isinstance = builtins.GetAttr("isinstance");
+            using var isDateTime = isinstance.Invoke(value, datetimeType);
+            if (!isDateTime.IsTrue()) {
+                return false;
+            }
+
+            using var timestampMethod = value.GetAttr("timestamp");
+            using var timestampValue = timestampMethod.Invoke();
+            double unixSeconds = timestampValue.As<double>();
+            if (double.IsNaN(unixSeconds) || double.IsInfinity(unixSeconds)) {
+                throw new ArgumentException("N.I.N.A. sequencer variables cannot be set to NaN or infinity.");
+            }
+
+            unixSecondsDefinition = ((long)Math.Floor(unixSeconds)).ToString(CultureInfo.InvariantCulture);
+            return true;
         }
 
         private static string ConvertConvertible(IConvertible value) {
