@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 
 namespace NINA.Plugin.Python.PythonScriptingTestCategory {
 
@@ -110,7 +111,11 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
 
             variable.Expr.Evaluate();
 
-            if (variable.Expr.StringValue != null) {
+            if (variable.Expr.Error != null && !Expression.JustWarnings(variable.Expr.Error)) {
+                return null;
+            }
+
+            if (double.IsNegativeInfinity(variable.Expr.Value)) {
                 return variable.Expr.StringValue;
             }
 
@@ -146,7 +151,45 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         }
 
         private static string QuoteString(string value) {
-            return "'" + value.Replace("\\", "\\\\").Replace("'", "\\'") + "'";
+            var builder = new StringBuilder(value.Length + 2);
+            builder.Append('\'');
+
+            foreach (char c in value) {
+                switch (c) {
+                    case '\\':
+                        builder.Append(@"\\");
+                        break;
+                    case '\'':
+                        builder.Append(@"\'");
+                        break;
+                    case '\r':
+                        builder.Append(@"\r");
+                        break;
+                    case '\n':
+                        builder.Append(@"\n");
+                        break;
+                    case '\t':
+                        builder.Append(@"\t");
+                        break;
+                    case '\b':
+                        builder.Append(@"\b");
+                        break;
+                    case '\f':
+                        builder.Append(@"\f");
+                        break;
+                    default:
+                        if (c < 0x20 || c == '\u007F' || c == '\u0085' || c == '\u2028' || c == '\u2029') {
+                            builder.Append(@"\u");
+                            builder.Append(((int)c).ToString("X4", CultureInfo.InvariantCulture));
+                        } else {
+                            builder.Append(c);
+                        }
+                        break;
+                }
+            }
+
+            builder.Append('\'');
+            return builder.ToString();
         }
     }
 }

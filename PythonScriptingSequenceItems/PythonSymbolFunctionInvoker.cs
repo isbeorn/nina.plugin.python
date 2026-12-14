@@ -1,8 +1,6 @@
-using NCalc.Handlers;
 using NINA.Sequencer.Logic;
 using Python.Runtime;
 using System;
-using System.Collections.Generic;
 
 namespace NINA.Plugin.Python.PythonScriptingTestCategory {
 
@@ -14,40 +12,45 @@ namespace NINA.Plugin.Python.PythonScriptingTestCategory {
         }
 
         public object Invoke(string name, PyObject arguments) {
-            var functionArgs = new FunctionArgs(Guid.NewGuid(), ToNCalcExpressions(arguments));
+            var functionArgs = new PythonSymbolFunctionArguments(ToManagedValues(arguments));
             symbolBroker.InvokeFunction(name, functionArgs, out var result, out _);
             return result;
         }
 
-        private static NCalc.Expression[] ToNCalcExpressions(PyObject arguments) {
+        private static object[] ToManagedValues(PyObject arguments) {
             if (arguments == null || arguments.IsNone()) {
                 return [];
             }
 
             int count = checked((int)arguments.Length());
-            var expressions = new NCalc.Expression[count];
+            var values = new object[count];
 
             for (int i = 0; i < count; i++) {
                 using var item = arguments.GetItem(i);
-                expressions[i] = CreateArgumentExpression(i, ToManagedValue(item));
+                values[i] = ToManagedValue(item);
             }
 
-            return expressions;
-        }
-
-        private static NCalc.Expression CreateArgumentExpression(int index, object value) {
-            string parameterName = $"arg{index}";
-            return new NCalc.Expression(parameterName) {
-                Parameters = new Dictionary<string, object> {
-                    [parameterName] = value
-                }
-            };
+            return values;
         }
 
         private static object ToManagedValue(PyObject value) {
             return value == null || value.IsNone()
                 ? null
                 : value.AsManagedObject(typeof(object));
+        }
+
+        private sealed class PythonSymbolFunctionArguments : ISymbolFunctionArguments {
+            private readonly object[] values;
+
+            public PythonSymbolFunctionArguments(object[] values) {
+                this.values = values;
+            }
+
+            public int Count => values.Length;
+
+            public object Evaluate(int index) {
+                return values[index];
+            }
         }
     }
 }
